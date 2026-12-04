@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from restaurant_app.core.dependencies import DatabaseSession
 from restaurant_app.modules.m01_access.adapters.inbound.http.dependencies import (
@@ -21,6 +21,7 @@ from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItem
 from restaurant_app.modules.m05_kitchen.adapters.outbound.models import KitchenTicketModel
 from restaurant_app.modules.m06_payments.adapters.outbound.models import (
     CashShiftModel,
+    CashShiftMovementModel,
     PaymentModel,
 )
 from restaurant_app.modules.m06_payments.adapters.outbound.valid_payments import active_payment
@@ -78,6 +79,9 @@ class DashboardStatsResponse(BaseModel):
     out_of_stock_count: int = 0
     cash_shift_open: bool = False
     cash_shift_opened_at: str | None = None
+    petty_cash_balance: float = 0.0
+    petty_cash_in: float = 0.0
+    petty_cash_out: float = 0.0
     sales_by_method: dict[str, float] = {}
     orders_by_modality: dict[str, int]
     orders_by_status: dict[str, int]
@@ -218,6 +222,62 @@ async def get_dashboard_stats(
         .limit(1)
     )
 
+    # 5c. Petty cash (caja chica aparte): current accumulated balance + period IN/OUT
+    petty_total_row = (
+        await session.execute(
+            select(
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (CashShiftMovementModel.kind == "IN", CashShiftMovementModel.amount),
+                            else_=Decimal(0),
+                        )
+                    ),
+                    Decimal(0),
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (CashShiftMovementModel.kind == "OUT", CashShiftMovementModel.amount),
+                            else_=Decimal(0),
+                        )
+                    ),
+                    Decimal(0),
+                ),
+            )
+        )
+    ).one()
+    petty_cash_balance = float(
+        Decimal(petty_total_row[0] or 0) - Decimal(petty_total_row[1] or 0)
+    )
+
+    petty_period_row = (
+        await session.execute(
+            select(
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (CashShiftMovementModel.kind == "IN", CashShiftMovementModel.amount),
+                            else_=Decimal(0),
+                        )
+                    ),
+                    Decimal(0),
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (CashShiftMovementModel.kind == "OUT", CashShiftMovementModel.amount),
+                            else_=Decimal(0),
+                        )
+                    ),
+                    Decimal(0),
+                ),
+            ).where(CashShiftMovementModel.recorded_at >= period_start)
+        )
+    ).one()
+    petty_cash_in = float(petty_period_row[0] or 0)
+    petty_cash_out = float(petty_period_row[1] or 0)
+
     # 6. Orders by modality (selected period)
     modality_rows = (
         await session.execute(
@@ -298,6 +358,9 @@ async def get_dashboard_stats(
         cash_shift_opened_at=(
             open_shift_opened_at.isoformat() if open_shift_opened_at is not None else None
         ),
+        petty_cash_balance=petty_cash_balance,
+        petty_cash_in=petty_cash_in,
+        petty_cash_out=petty_cash_out,
         sales_by_method=sales_by_method,
         orders_by_modality=orders_by_modality,
         orders_by_status=orders_by_status,

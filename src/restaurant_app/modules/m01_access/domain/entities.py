@@ -39,6 +39,14 @@ class User:
     roles: frozenset[RoleCode]
     created_at: datetime
     phone: str | None = None
+    document_number: str | None = None
+    age: int | None = None
+    address: str | None = None
+    emergency_contact_name: str | None = None
+    emergency_contact_phone: str | None = None
+    position_title: str | None = None
+    hire_date: str | None = None
+    staff_notes: str | None = None
     avatar_url: str | None = None
     saved_cards: tuple[dict[str, Any], ...] = ()
     saved_addresses: tuple[dict[str, Any], ...] = ()

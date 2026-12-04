@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, or_, select
 
 from restaurant_app.core.dependencies import DatabaseSession
 from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel
@@ -224,6 +224,89 @@ async def close_shift(
     shift.closing_notes = body.notes
     await session.flush()
     return (await summarize_cash_shifts(session, [shift]))[0]
+
+
+class PettyCashHistoryResponse(BaseModel):
+    balance: Decimal
+    total_in: Decimal
+    total_out: Decimal
+    items: list[CashShiftMovementResponse]
+
+
+@router.get("/movements", response_model=PettyCashHistoryResponse)
+async def list_petty_cash_history(
+    actor: Cashier,
+    session: DatabaseSession,
+    kind: Literal["IN", "OUT"] | None = None,
+    q: Annotated[str | None, Query(max_length=80)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> PettyCashHistoryResponse:
+    summary_row = (
+        await session.execute(
+            select(
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (CashShiftMovementModel.kind == "IN", CashShiftMovementModel.amount),
+                            else_=Decimal(0),
+                        )
+                    ),
+                    Decimal(0),
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (CashShiftMovementModel.kind == "OUT", CashShiftMovementModel.amount),
+                            else_=Decimal(0),
+                        )
+                    ),
+                    Decimal(0),
+                ),
+            )
+        )
+    ).one()
+    total_in = Decimal(summary_row[0] or 0)
+    total_out = Decimal(summary_row[1] or 0)
+
+    statement = select(CashShiftMovementModel, UserModel.display_name).join(
+        UserModel, UserModel.id == CashShiftMovementModel.recorded_by_id
+    )
+    if kind is not None:
+        statement = statement.where(CashShiftMovementModel.kind == kind)
+    if q is not None and q.strip():
+        pattern = f"%{q.strip()}%"
+        statement = statement.where(
+            or_(
+                CashShiftMovementModel.reason.ilike(pattern),
+                UserModel.display_name.ilike(pattern),
+            )
+        )
+    rows = (
+        await session.execute(
+            statement.order_by(CashShiftMovementModel.recorded_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    items = [
+        CashShiftMovementResponse(
+            id=move.id,
+            cash_shift_id=move.cash_shift_id,
+            kind=move.kind,  # type: ignore[arg-type]
+            amount=move.amount,
+            reason=move.reason,
+            recorded_by=display_name,
+            recorded_at=move.recorded_at,
+        )
+        for move, display_name in rows
+    ]
+    return PettyCashHistoryResponse(
+        balance=total_in - total_out,
+        total_in=total_in,
+        total_out=total_out,
+        items=items,
+    )
 
 
 @router.get("/{shift_id}/movements", response_model=list[CashShiftMovementResponse])

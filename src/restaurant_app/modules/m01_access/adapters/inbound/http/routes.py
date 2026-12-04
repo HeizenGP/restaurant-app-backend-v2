@@ -322,7 +322,23 @@ async def update_staff_profile(
         raise UserNotFoundError(str(user_id))
     if RoleCode.SUPER_ADMIN in target.roles and not actor.is_super_admin:
         raise AuthorizationError("No puedes modificar esta cuenta")
-    updated = await UpdateUserProfile(users)(user_id, display_name=payload.display_name, phone=payload.phone)
+    updated = await users.update_profile(
+        user_id,
+        display_name=payload.display_name.strip(),
+        document_number=payload.document_number.strip() if payload.document_number else None,
+        age=payload.age,
+        phone=payload.phone.strip() if payload.phone else None,
+        address=payload.address.strip() if payload.address else None,
+        emergency_contact_name=(
+            payload.emergency_contact_name.strip() if payload.emergency_contact_name else None
+        ),
+        emergency_contact_phone=(
+            payload.emergency_contact_phone.strip() if payload.emergency_contact_phone else None
+        ),
+        position_title=payload.position_title.strip() if payload.position_title else None,
+        hire_date=payload.hire_date.strip() if payload.hire_date else None,
+        staff_notes=payload.staff_notes.strip() if payload.staff_notes else None,
+    )
     return UserResponse.from_domain(updated)
 
 
@@ -357,11 +373,23 @@ async def create_staff_user(
     hasher = get_password_hasher()
     password_hash = hasher.hash(payload.password.get_secret_value())
     user = await SqlAlchemyUserRepository(session).create_staff(
-        display_name=payload.display_name,
+        display_name=payload.display_name.strip(),
+        document_number=payload.document_number.strip(),
+        age=payload.age,
         email=payload.email,
         password_hash=password_hash,
         role=payload.role,
-        phone=payload.phone,
+        phone=payload.phone.strip() if payload.phone else None,
+        address=payload.address.strip() if payload.address else None,
+        emergency_contact_name=(
+            payload.emergency_contact_name.strip() if payload.emergency_contact_name else None
+        ),
+        emergency_contact_phone=(
+            payload.emergency_contact_phone.strip() if payload.emergency_contact_phone else None
+        ),
+        position_title=payload.position_title.strip() if payload.position_title else None,
+        hire_date=payload.hire_date.strip() if payload.hire_date else None,
+        staff_notes=payload.staff_notes.strip() if payload.staff_notes else None,
     )
     return UserResponse.from_domain(user)
 

@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     PrimaryKeyConstraint,
     String,
@@ -56,6 +57,14 @@ class UserModel(Base):
         TIMESTAMP(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    document_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    address: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    emergency_contact_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    emergency_contact_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    position_title: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    hire_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    staff_notes: Mapped[str | None] = mapped_column(String(400), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     saved_cards: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")

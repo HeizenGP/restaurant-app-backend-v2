@@ -53,6 +53,14 @@ class SqlAlchemyUserRepository:
             roles=roles,
             created_at=model.created_at,
             phone=model.phone,
+            document_number=model.document_number,
+            age=model.age,
+            address=model.address,
+            emergency_contact_name=model.emergency_contact_name,
+            emergency_contact_phone=model.emergency_contact_phone,
+            position_title=model.position_title,
+            hire_date=model.hire_date,
+            staff_notes=model.staff_notes,
             avatar_url=model.avatar_url,
             saved_cards=tuple(model.saved_cards or []),
             saved_addresses=tuple(model.saved_addresses or []),
@@ -179,6 +187,14 @@ class SqlAlchemyUserRepository:
         *,
         display_name: str | None = None,
         phone: str | None = None,
+        document_number: str | None = None,
+        age: int | None = None,
+        address: str | None = None,
+        emergency_contact_name: str | None = None,
+        emergency_contact_phone: str | None = None,
+        position_title: str | None = None,
+        hire_date: str | None = None,
+        staff_notes: str | None = None,
         avatar_url: str | None = None,
         saved_cards: list[dict[str, Any]] | None = None,
         saved_addresses: list[dict[str, Any]] | None = None,
@@ -188,6 +204,22 @@ class SqlAlchemyUserRepository:
             values["display_name"] = display_name
         if phone is not None:
             values["phone"] = phone
+        if document_number is not None:
+            values["document_number"] = document_number
+        if age is not None:
+            values["age"] = age
+        if address is not None:
+            values["address"] = address
+        if emergency_contact_name is not None:
+            values["emergency_contact_name"] = emergency_contact_name
+        if emergency_contact_phone is not None:
+            values["emergency_contact_phone"] = emergency_contact_phone
+        if position_title is not None:
+            values["position_title"] = position_title
+        if hire_date is not None:
+            values["hire_date"] = hire_date
+        if staff_notes is not None:
+            values["staff_notes"] = staff_notes
         if avatar_url is not None:
             values["avatar_url"] = avatar_url
         if saved_cards is not None:
@@ -239,13 +271,29 @@ class SqlAlchemyUserRepository:
         email: str,
         password_hash: str,
         role: RoleCode,
+        document_number: str | None = None,
+        age: int | None = None,
         phone: str | None = None,
+        address: str | None = None,
+        emergency_contact_name: str | None = None,
+        emergency_contact_phone: str | None = None,
+        position_title: str | None = None,
+        hire_date: str | None = None,
+        staff_notes: str | None = None,
     ) -> User:
         model = UserModel(
             display_name=display_name,
             email=email,
             password_hash=password_hash,
+            document_number=document_number,
+            age=age,
             phone=phone,
+            address=address,
+            emergency_contact_name=emergency_contact_name,
+            emergency_contact_phone=emergency_contact_phone,
+            position_title=position_title,
+            hire_date=hire_date,
+            staff_notes=staff_notes,
         )
         self._session.add(model)
         try:

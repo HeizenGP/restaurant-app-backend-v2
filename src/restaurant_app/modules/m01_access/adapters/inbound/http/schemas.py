@@ -86,7 +86,15 @@ class ChangePasswordRequest(StrictRequest):
 
 class UpdateStaffProfileRequest(StrictRequest):
     display_name: str = Field(min_length=1, max_length=120)
+    document_number: str | None = Field(default=None, min_length=8, max_length=20)
+    age: int | None = Field(default=None, ge=18, le=85)
     phone: str | None = Field(default=None, max_length=30)
+    address: str | None = Field(default=None, max_length=240)
+    emergency_contact_name: str | None = Field(default=None, max_length=120)
+    emergency_contact_phone: str | None = Field(default=None, max_length=30)
+    position_title: str | None = Field(default=None, max_length=80)
+    hire_date: str | None = Field(default=None, max_length=20)
+    staff_notes: str | None = Field(default=None, max_length=400)
 
 
 class MessageResponse(BaseModel):
@@ -105,10 +113,26 @@ class RoleAssignmentRequest(StrictRequest):
 
 class CreateStaffRequest(StrictRequest):
     display_name: str = Field(min_length=1, max_length=120)
+    document_number: str = Field(min_length=8, max_length=20)
+    age: int = Field(ge=18, le=85)
     email: str = Field(min_length=3, max_length=254)
     password: SecretStr = Field(min_length=8, max_length=128)
     role: RoleCode
     phone: str | None = Field(default=None, max_length=30)
+    address: str | None = Field(default=None, max_length=240)
+    emergency_contact_name: str | None = Field(default=None, max_length=120)
+    emergency_contact_phone: str | None = Field(default=None, max_length=30)
+    position_title: str | None = Field(default=None, max_length=80)
+    hire_date: str | None = Field(default=None, max_length=20)
+    staff_notes: str | None = Field(default=None, max_length=400)
+
+    @field_validator("document_number")
+    @classmethod
+    def validate_document_number(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 8:
+            raise ValueError("El DNI/documento debe tener al menos 8 caracteres")
+        return cleaned
 
     @field_validator("email")
     @classmethod
@@ -208,6 +232,14 @@ class UserResponse(BaseModel):
     roles: list[RoleCode]
     created_at: datetime
     phone: str | None = None
+    document_number: str | None = None
+    age: int | None = None
+    address: str | None = None
+    emergency_contact_name: str | None = None
+    emergency_contact_phone: str | None = None
+    position_title: str | None = None
+    hire_date: str | None = None
+    staff_notes: str | None = None
     avatar_url: str | None = None
     saved_cards: list[dict[str, Any]] = Field(default_factory=list)
     saved_addresses: list[dict[str, Any]] = Field(default_factory=list)
@@ -222,6 +254,14 @@ class UserResponse(BaseModel):
             roles=sorted(user.roles, key=str),
             created_at=user.created_at,
             phone=user.phone,
+            document_number=user.document_number,
+            age=user.age,
+            address=user.address,
+            emergency_contact_name=user.emergency_contact_name,
+            emergency_contact_phone=user.emergency_contact_phone,
+            position_title=user.position_title,
+            hire_date=user.hire_date,
+            staff_notes=user.staff_notes,
             avatar_url=user.avatar_url,
             saved_cards=list(user.saved_cards),
             saved_addresses=list(user.saved_addresses),
