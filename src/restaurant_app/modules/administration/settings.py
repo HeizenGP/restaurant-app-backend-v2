@@ -41,6 +41,55 @@ DEFAULT_AREAS: list[dict[str, Any]] = [
     },
 ]
 
+DEFAULT_ROLE_PERMISSIONS: dict[str, Any] = {
+    "roles": [
+        {
+            "id": "WAITER",
+            "name": "Mozo",
+            "description": "Atención en salón y mesas",
+            "base_role": "WAITER",
+            "is_system": True,
+            "modules": ["tables", "orders"],
+        },
+        {
+            "id": "KITCHEN",
+            "name": "Cocina",
+            "description": "Monitor KDS y preparación de comandas",
+            "base_role": "KITCHEN",
+            "is_system": True,
+            "modules": ["kitchen"],
+        },
+        {
+            "id": "CASHIER",
+            "name": "Cajero",
+            "description": "Cobros, turnos de caja y pedidos",
+            "base_role": "CASHIER",
+            "is_system": True,
+            "modules": ["tables", "orders", "payments"],
+        },
+        {
+            "id": "ADMIN",
+            "name": "Administrador",
+            "description": "Gestión completa del restaurante",
+            "base_role": "ADMIN",
+            "is_system": True,
+            "modules": [
+                "dashboard",
+                "tables",
+                "orders",
+                "kitchen",
+                "payments",
+                "products",
+                "staff",
+                "reports",
+                "audit",
+                "settings",
+            ],
+        },
+    ],
+    "user_profiles": {},
+}
+
 
 class RestaurantSetting(Base):
     __tablename__ = "restaurant_settings"

@@ -16,17 +16,49 @@ from restaurant_app.core.database import Base
 from restaurant_app.core.dependencies import DatabaseSession
 from restaurant_app.modules.administration.settings import (
     DEFAULT_AREAS,
+    DEFAULT_ROLE_PERMISSIONS,
     RestaurantSetting,
     get_setting,
     get_setting_or_default,
 )
-from restaurant_app.modules.m01_access.adapters.inbound.http.dependencies import AdminPrincipal
+from restaurant_app.modules.m01_access.adapters.inbound.http.dependencies import (
+    AdminPrincipal,
+    CurrentPrincipal,
+)
 from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel, UserRoleModel
 from restaurant_app.modules.m03_tables.adapters.outbound.models import RestaurantTableModel
 
 router = APIRouter(prefix="/administration", tags=["Administration"])
 
-Section = Literal["restaurant", "payment-methods", "modalities", "areas"]
+Section = Literal["restaurant", "payment-methods", "modalities", "areas", "role-permissions"]
+
+ModuleKey = Literal[
+    "dashboard",
+    "tables",
+    "orders",
+    "kitchen",
+    "payments",
+    "products",
+    "staff",
+    "reports",
+    "audit",
+    "settings",
+]
+BaseStaffRole = Literal["WAITER", "KITCHEN", "CASHIER", "ADMIN"]
+
+
+class RoleProfileConfig(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=200)
+    base_role: BaseStaffRole
+    is_system: bool = False
+    modules: list[ModuleKey] = Field(min_length=1)
+
+
+class RolePermissionsConfig(BaseModel):
+    roles: list[RoleProfileConfig] = Field(min_length=1, max_length=40)
+    user_profiles: dict[str, str] = Field(default_factory=dict)
 
 
 class RestaurantDetails(BaseModel):
@@ -72,7 +104,63 @@ async def read_business_setting(
         return dict(
             await get_setting_or_default(session, "areas", {"items": DEFAULT_AREAS})
         )
+    if section == "role-permissions":
+        return dict(
+            await get_setting_or_default(
+                session, "role-permissions", DEFAULT_ROLE_PERMISSIONS
+            )
+        )
     return dict(await get_setting(session, section))
+
+
+@router.get("/role-permissions", response_model=RolePermissionsConfig)
+async def read_role_permissions(
+    actor: CurrentPrincipal, session: DatabaseSession
+) -> RolePermissionsConfig:
+    return RolePermissionsConfig.model_validate(
+        await get_setting_or_default(
+            session, "role-permissions", DEFAULT_ROLE_PERMISSIONS
+        )
+    )
+
+
+@router.put("/settings/role-permissions", response_model=RolePermissionsConfig)
+async def put_role_permissions(
+    body: RolePermissionsConfig, actor: AdminPrincipal, session: DatabaseSession
+) -> RolePermissionsConfig:
+    cleaned_roles: list[RoleProfileConfig] = []
+    seen_ids: set[str] = set()
+    seen_names: set[str] = set()
+    for role in body.roles:
+        role_id = role.id.strip()
+        name = role.name.strip()
+        if not role_id or not name:
+            raise HTTPException(422, "El identificador y nombre del rol son obligatorios.")
+        if role_id in seen_ids or name.casefold() in seen_names:
+            raise HTTPException(422, f"El rol '{name}' está duplicado.")
+        seen_ids.add(role_id)
+        seen_names.add(name.casefold())
+        dedup_modules = list(dict.fromkeys(role.modules))
+        cleaned_roles.append(
+            RoleProfileConfig(
+                id=role_id,
+                name=name,
+                description=role.description.strip() if role.description else None,
+                base_role=role.base_role,
+                is_system=role.is_system,
+                modules=dedup_modules,
+            )
+        )
+    valid_ids = {r.id for r in cleaned_roles}
+    cleaned_assignments = {
+        uid: pid for uid, pid in body.user_profiles.items() if pid in valid_ids
+    }
+    normalized = RolePermissionsConfig(
+        roles=cleaned_roles,
+        user_profiles=cleaned_assignments,
+    )
+    await _save_setting(session, "role-permissions", normalized)
+    return normalized
 
 
 @router.get("/restaurant")

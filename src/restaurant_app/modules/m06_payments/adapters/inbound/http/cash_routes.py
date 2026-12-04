@@ -77,7 +77,7 @@ class CashShiftResponse(BaseModel):
     difference: Decimal | None
 
 
-async def _summaries(
+async def summarize_cash_shifts(
     session: DatabaseSession, shifts: list[CashShiftModel]
 ) -> list[CashShiftResponse]:
     if not shifts:
@@ -168,7 +168,7 @@ async def _summaries(
 @router.get("/current")
 async def current_shift(actor: Cashier, session: DatabaseSession) -> CashShiftResponse | None:
     shift = await get_open_shift(session)
-    return (await _summaries(session, [shift]))[0] if shift else None
+    return (await summarize_cash_shifts(session, [shift]))[0] if shift else None
 
 
 @router.get("")
@@ -185,7 +185,7 @@ async def list_shifts(
         .limit(limit)
         .offset(offset)
     )
-    return await _summaries(session, list(shifts))
+    return await summarize_cash_shifts(session, list(shifts))
 
 
 @router.post("", status_code=201)
@@ -203,7 +203,7 @@ async def open_shift(
     )
     session.add(shift)
     await session.flush()
-    return (await _summaries(session, [shift]))[0]
+    return (await summarize_cash_shifts(session, [shift]))[0]
 
 
 @router.post("/{shift_id}/close")
@@ -222,7 +222,7 @@ async def close_shift(
     shift.counted_card = body.counted_card
     shift.closing_notes = body.notes
     await session.flush()
-    return (await _summaries(session, [shift]))[0]
+    return (await summarize_cash_shifts(session, [shift]))[0]
 
 
 @router.get("/{shift_id}/movements", response_model=list[CashShiftMovementResponse])
