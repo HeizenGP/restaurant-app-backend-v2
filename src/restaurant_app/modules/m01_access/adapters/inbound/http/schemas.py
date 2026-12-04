@@ -214,9 +214,25 @@ class AddressResponse(BaseModel):
     updated_at: datetime
 
 
+class DniLookupResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    dni: str
+    full_name: str
+    raw_name: str
+
+
 class UpdateProfileRequest(StrictRequest):
     display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    document_number: str | None = Field(default=None, min_length=8, max_length=20)
+    age: int | None = Field(default=None, ge=18, le=85)
     phone: str | None = Field(default=None, max_length=30)
+    address: str | None = Field(default=None, max_length=240)
+    emergency_contact_name: str | None = Field(default=None, max_length=120)
+    emergency_contact_phone: str | None = Field(default=None, max_length=30)
+    position_title: str | None = Field(default=None, max_length=80)
+    hire_date: str | None = Field(default=None, max_length=20)
+    staff_notes: str | None = Field(default=None, max_length=400)
     avatar_url: str | None = None
     saved_cards: list[SavedCardInput] | None = None
     saved_addresses: list[SavedAddressInput] | None = None

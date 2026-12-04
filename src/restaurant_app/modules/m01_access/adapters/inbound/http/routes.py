@@ -1,8 +1,11 @@
 """REST endpoints for the M01 access slice."""
 
+import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import requests
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr
@@ -23,6 +26,7 @@ from restaurant_app.modules.m01_access.adapters.inbound.http.schemas import (
     ChangePasswordRequest,
     CreateAddressRequest,
     CreateStaffRequest,
+    DniLookupResponse,
     GoogleLoginRequest,
     LoginRequest,
     MessageResponse,
@@ -56,7 +60,6 @@ from restaurant_app.modules.m01_access.application.use_cases import (
     ResetPassword,
     RevokeSession,
     StartGuestSession,
-    UpdateUserProfile,
 )
 from restaurant_app.modules.m01_access.domain.entities import RoleCode, SessionKind
 from restaurant_app.modules.m01_access.domain.errors import (
@@ -257,10 +260,78 @@ async def get_current_user_profile(
     return UserResponse.from_domain(user)
 
 
+def _format_sunat_dni_name(raw: str) -> str:
+    cleaned = " ".join(raw.strip().split())
+    if "," in cleaned:
+        last_names, first_names = cleaned.split(",", 1)
+        ordered = f"{first_names.strip()} {last_names.strip()}".strip()
+    else:
+        ordered = cleaned
+    return " ".join(part.capitalize() for part in ordered.split())
+
+
+@users_router.get(
+    "/lookup-dni/{dni}",
+    response_model=DniLookupResponse,
+    summary="Lookup full name by Peruvian DNI using free SUNAT endpoint",
+)
+async def lookup_dni(
+    dni: str,
+    principal: CurrentPrincipal,
+) -> DniLookupResponse:
+    if principal.kind is not SessionKind.USER or principal.user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Debes iniciar sesión para consultar DNI",
+        )
+    digits = re.sub(r"\D", "", dni)
+    if len(digits) != 8:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="El DNI debe tener exactamente 8 dígitos.",
+        )
+
+    url = (
+        "https://ww1.sunat.gob.pe/ol-ti-itfisdenreg/itfisdenreg.htm"
+        f"?accion=obtenerDatosDni&numDocumento={digits}"
+    )
+    try:
+        resp = await asyncio.to_thread(
+            requests.get,
+            url,
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=8,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="No se pudo consultar SUNAT en este momento. Intenta nuevamente.",
+        ) from exc
+
+    entries = data.get("lista") if isinstance(data, dict) else None
+    raw_name = ""
+    if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+        raw_name = str(entries[0].get("nombresapellidos") or "").strip()
+
+    if not raw_name:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No se encontraron datos para el DNI {digits}.",
+        )
+
+    return DniLookupResponse(
+        dni=digits,
+        full_name=_format_sunat_dni_name(raw_name),
+        raw_name=raw_name,
+    )
+
+
 @users_router.patch(
     "/me/profile",
     response_model=UserResponse,
-    summary="Update current user profile (photo, phone, addresses, cards)",
+    summary="Update current user profile (DNI, age, phone, labor details, addresses, cards)",
 )
 async def update_current_user_profile(
     payload: UpdateProfileRequest,
@@ -284,10 +355,22 @@ async def update_current_user_profile(
         else None
     )
 
-    user = await UpdateUserProfile(SqlAlchemyUserRepository(session))(
+    user = await SqlAlchemyUserRepository(session).update_profile(
         principal.user_id,
-        display_name=payload.display_name,
-        phone=payload.phone,
+        display_name=payload.display_name.strip() if payload.display_name else None,
+        document_number=payload.document_number.strip() if payload.document_number else None,
+        age=payload.age,
+        phone=payload.phone.strip() if payload.phone else None,
+        address=payload.address.strip() if payload.address else None,
+        emergency_contact_name=(
+            payload.emergency_contact_name.strip() if payload.emergency_contact_name else None
+        ),
+        emergency_contact_phone=(
+            payload.emergency_contact_phone.strip() if payload.emergency_contact_phone else None
+        ),
+        position_title=payload.position_title.strip() if payload.position_title else None,
+        hire_date=payload.hire_date.strip() if payload.hire_date else None,
+        staff_notes=payload.staff_notes.strip() if payload.staff_notes else None,
         avatar_url=payload.avatar_url,
         saved_cards=saved_cards_data,
         saved_addresses=saved_addresses_data,
