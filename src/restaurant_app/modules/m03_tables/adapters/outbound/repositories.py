@@ -224,8 +224,9 @@ class SqlAlchemyTableRepository:
         customer_user_id: UUID | None,
         guest_session_id: UUID | None,
         opened_by_user_id: UUID | None,
+        join_as_staff: bool = False,
     ) -> UUID:
-        """Return the single account for the current locked table visit."""
+        """Return the account for the locked visit without changing its owner."""
         account = (
             await self._session.scalars(
                 select(TableAccountModel)
@@ -237,7 +238,7 @@ class SqlAlchemyTableRepository:
             )
         ).one_or_none()
         if account is not None:
-            if (
+            if not join_as_staff and (
                 account.customer_user_id != customer_user_id
                 or account.guest_session_id != guest_session_id
             ):

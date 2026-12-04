@@ -44,10 +44,12 @@ class TableAccountRegistry:
         customer_user_id: UUID | None,
         guest_session_id: UUID | None,
         opened_by_user_id: UUID | None,
+        join_as_staff: bool = False,
     ) -> UUID:
         return await self._tables.get_or_create_open_account(
             table_id,
             customer_user_id=customer_user_id,
             guest_session_id=guest_session_id,
             opened_by_user_id=opened_by_user_id,
+            join_as_staff=join_as_staff,
         )

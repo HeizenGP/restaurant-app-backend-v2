@@ -14,13 +14,110 @@ from tests.integration.test_m04_confirm_order import (
     api_client,
     bearer,
     open_register,
-    prepare_order,
     product,
     table,
 )
 
 pytest_plugins = ("tests.integration.test_initial_migration",)
 pytestmark = pytest.mark.integration
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("guest", [False, True], ids=["customer", "guest"])
+async def test_waiter_adds_to_customer_owned_table_account(
+    database: asyncpg.Connection, guest: bool
+) -> None:
+    product_id = await product(database, price="10.00", stock=10)
+    table_id = await table(database)
+    other_table_id = await table(database)
+    waiter_id, waiter_email = await actor(database, "WAITER")
+    _, other_customer_email = await actor(database, "CUSTOMER")
+    customer_id, customer_email = await actor(database, "CUSTOMER")
+    items = [{"product_id": str(product_id), "quantity": 1}]
+
+    with api_client() as client:
+        waiter = bearer(client, waiter_email)
+        other_customer = bearer(client, other_customer_email)
+        if guest:
+            guest_session = client.post("/api/v1/auth/guest")
+            assert guest_session.status_code == 201, guest_session.text
+            customer = {"Authorization": "Bearer " + guest_session.json()["access_token"]}
+        else:
+            customer = bearer(client, customer_email)
+
+        def submit(headers: dict[str, str], key: str, target: UUID = table_id) -> Response:
+            return client.post(
+                "/api/v1/orders",
+                json={"modality": "LOCAL", "table_id": str(target), "items": items},
+                headers={**headers, "Idempotency-Key": key},
+            )
+
+        requested = submit(customer, "customer-initial")
+        assert requested.status_code == 201, requested.text
+        customer_order = requested.json()
+        account_id = UUID(customer_order["table_account_id"])
+        original_owner = await database.fetchrow(
+            "SELECT customer_user_id, guest_session_id, opened_by_user_id "
+            "FROM public.table_accounts WHERE id=$1",
+            account_id,
+        )
+        assert original_owner is not None
+        if guest:
+            assert original_owner["guest_session_id"] is not None
+        else:
+            assert original_owner["customer_user_id"] == customer_id
+
+        def add() -> Response:
+            return client.post(
+                "/api/v1/orders/waiter",
+                json={"table_id": str(table_id), "items": items},
+                headers={**waiter, "Idempotency-Key": "staff-addition"},
+            )
+
+        added = add()
+        assert added.status_code == 201, added.text
+        staff_order = added.json()
+        assert staff_order["channel"] == "WAITER"
+        assert staff_order["status"] == "CONFIRMED"
+        assert staff_order["table_account_id"] == str(account_id)
+        assert staff_order["registered_by"]["user_id"] == str(waiter_id)
+        replay = add()
+        assert replay.status_code == 201
+        assert replay.json()["id"] == staff_order["id"]
+
+        assert submit(other_customer, "different-client").status_code == 422
+        assert submit(customer, "different-table", other_table_id).status_code == 409
+        repeated = submit(customer, "customer-addition")
+        assert repeated.status_code == 201, repeated.text
+        assert repeated.json()["table_account_id"] == str(account_id)
+        assert (
+            client.get(f"/api/v1/orders/{staff_order['id']}", headers=customer).status_code == 404
+        )
+
+        account = client.get(f"/api/v1/tables/{table_id}/account", headers=waiter)
+        assert account.status_code == 200, account.text
+        assert {order["id"] for order in account.json()["orders"]} == {
+            customer_order["id"],
+            staff_order["id"],
+            repeated.json()["id"],
+        }
+        assert Decimal(account.json()["balance"]) == Decimal("30.00")
+
+    assert (
+        await database.fetchrow(
+            "SELECT customer_user_id, guest_session_id, opened_by_user_id "
+            "FROM public.table_accounts WHERE id=$1",
+            account_id,
+        )
+        == original_owner
+    )
+    assert (
+        await database.fetchval(
+            "SELECT count(*) FROM public.table_accounts WHERE table_id=$1 AND status='OPEN'",
+            table_id,
+        )
+        == 1
+    )
 
 
 @pytest.mark.asyncio
@@ -127,8 +224,6 @@ async def test_registered_customer_two_orders_one_table_account_full_collection(
         second = create_order("customer-second")
         assert second["table_account_id"] == first["table_account_id"]
         approve_and_confirm(str(second["id"]), "second")
-        prepare_order(client, staff, str(first["id"]))
-        prepare_order(client, staff, str(second["id"]))
 
         account_path = f"/api/v1/tables/{table_id}/account"
         account = client.get(account_path, headers=staff)

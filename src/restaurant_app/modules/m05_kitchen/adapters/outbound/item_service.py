@@ -13,6 +13,7 @@ from restaurant_app.modules.m01_access.public import (
     RoleCode,
     read_user_display_names,
 )
+from restaurant_app.modules.m03_tables.public import TableOccupancy
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItemModel, OrderModel
 from restaurant_app.modules.m05_kitchen.adapters.outbound.models import (
     ItemServiceEventModel,
@@ -196,13 +197,23 @@ class SqlAlchemyItemService:
         quantity: int,
         table_id: UUID | None = None,
         ticket_id: UUID | None = None,
-    ) -> None:
+    ) -> tuple[UUID, UUID] | None:
         direct = table_id is not None
         if direct:
             AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN)(actor)
         else:
             AuthorizeRoles(RoleCode.KITCHEN, RoleCode.ADMIN)(actor)
         assert actor.user_id is not None
+
+        if stage == "DELIVERED":
+            order_table_id = await self._session.scalar(
+                select(OrderModel.table_id)
+                .join(OrderItemModel, OrderItemModel.order_id == OrderModel.id)
+                .where(OrderItemModel.id == item_id)
+            )
+            if order_table_id is not None:
+                # Collection also locks the table before any order in the visit.
+                await TableOccupancy(self._session).lock_table(order_table_id)
 
         order = await self._session.scalar(
             select(OrderModel)
@@ -233,7 +244,7 @@ class SqlAlchemyItemService:
         progress = effective_progress(item, counts.get(item_id, ItemProgress()), ticket.status)
         current = progress.at(stage)
         if quantity <= current:
-            return
+            return None
         if order.status == "CLOSED" or await SqlAlchemyHandoverReader(self._session).has_handover(
             order.id, kind="SERVED"
         ):
@@ -275,3 +286,6 @@ class SqlAlchemyItemService:
                 await record_completed_table_service(
                     self._session, order_id=order.id, actor_id=actor.user_id
                 )
+                if order.table_id is not None and order.table_account_id is not None:
+                    return order.table_id, order.table_account_id
+        return None

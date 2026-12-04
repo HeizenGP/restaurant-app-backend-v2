@@ -82,7 +82,7 @@ class RecordTableAccountPayment:
             method_code=method,
             reference_code=reference,
         )
-        if cents == state.balance:
+        if cents == state.balance and not state.has_pending_item_delivery:
             await self._accounts.settle(
                 account_id=state.id,
                 order_ids=state.order_ids,

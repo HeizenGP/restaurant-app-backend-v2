@@ -189,6 +189,7 @@ class CreateOrder:
                         else None
                     ),
                     opened_by_user_id=actor.user_id,
+                    join_as_staff=channel is Channel.WAITER,
                 )
         lines: list[OrderLine] = []
         total = Decimal("0.00")

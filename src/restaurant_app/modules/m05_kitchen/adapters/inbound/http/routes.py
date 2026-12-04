@@ -26,6 +26,7 @@ from restaurant_app.modules.m05_kitchen.application.use_cases.manage_tickets imp
     KitchenModality,
     KitchenTicketView,
 )
+from restaurant_app.modules.m06_payments.public import settle_paid_table_after_delivery
 
 router = APIRouter(prefix="/kitchen/tickets", tags=["M05 kitchen"])
 
@@ -55,9 +56,14 @@ async def deliver_direct_item(
     session: DatabaseSession,
 ) -> list[DirectItem]:
     service = SqlAlchemyItemService(session)
-    await service.advance(
+    completed = await service.advance(
         actor=actor, item_id=item_id, stage="DELIVERED", quantity=body.quantity, table_id=table_id
     )
+    if completed is not None:
+        assert actor.user_id is not None
+        await settle_paid_table_after_delivery(
+            session, table_id=completed[0], account_id=completed[1], actor_id=actor.user_id
+        )
     return await service.list_direct(actor, table_id)
 
 
@@ -69,7 +75,7 @@ async def advance_kitchen_item(
     actor: KitchenPrincipal,
     session: DatabaseSession,
 ) -> KitchenTicketResponse:
-    await SqlAlchemyItemService(session).advance(
+    completed = await SqlAlchemyItemService(session).advance(
         actor=actor, item_id=item_id, stage=body.stage, quantity=body.quantity, ticket_id=ticket_id
     )
     view = await kitchen_handler(session).get_ticket(actor=actor, ticket_id=ticket_id)
@@ -79,7 +85,13 @@ async def advance_kitchen_item(
         order_id=view.ticket.order_id,
         extra={"ticket_id": str(view.ticket.id), "kitchen_status": view.ticket.status.value},
     )
-    return (await _ticket_views(session, [view]))[0]
+    response = (await _ticket_views(session, [view]))[0]
+    if completed is not None:
+        assert actor.user_id is not None
+        await settle_paid_table_after_delivery(
+            session, table_id=completed[0], account_id=completed[1], actor_id=actor.user_id
+        )
+    return response
 
 
 @router.get("", response_model=list[KitchenTicketResponse])

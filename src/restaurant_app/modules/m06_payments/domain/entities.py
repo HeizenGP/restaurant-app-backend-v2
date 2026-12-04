@@ -154,6 +154,7 @@ class TableAccountChargeState:
     paid_amount: Decimal
     unserved_order_ids: tuple[UUID, ...] = ()
     ready_order_ids: tuple[UUID, ...] = ()
+    has_pending_item_delivery: bool = False
 
     @property
     def balance(self) -> Decimal:

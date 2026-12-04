@@ -196,7 +196,7 @@ class SqlAlchemyTableAccountRepository:
             ).all()
         )
         tracked = await tracked_order_ids(self._session, order_ids)
-        chargeable_ids = (ready_order_ids - tracked) | served_order_ids
+        chargeable_ids = ready_order_ids | served_order_ids
         ready = tuple(
             order.id
             for order in orders
@@ -213,6 +213,7 @@ class SqlAlchemyTableAccountRepository:
             paid_amount=paid,
             unserved_order_ids=unserved,
             ready_order_ids=ready,
+            has_pending_item_delivery=bool(tracked - served_order_ids),
         )
 
     async def record_payment(

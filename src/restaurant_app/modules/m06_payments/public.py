@@ -1,4 +1,4 @@
-"""Read-only M06 contracts for confirmation and future order closure."""
+"""Public M06 contracts for confirmation, balance and table settlement."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -63,3 +63,20 @@ class SqlAlchemyPaymentBalanceReader:
 
     async def get_balance(self, order_id: UUID, *, total_amount: Decimal) -> Decimal:
         return total_amount - await self._payments.sum_paid(order_id)
+
+
+async def settle_paid_table_after_delivery(
+    session: AsyncSession, *, table_id: UUID, account_id: UUID, actor_id: UUID
+) -> None:
+    """Close an already-paid visit after the caller confirms its last delivery."""
+    from restaurant_app.modules.m06_payments.adapters.outbound.table_account_repository import (
+        SqlAlchemyTableAccountRepository,
+    )
+
+    accounts = SqlAlchemyTableAccountRepository(session)
+    account = await accounts.get_account_for_table(table_id, open_only=True)
+    if account is None or account.id != account_id:
+        return
+    state = await accounts.open_account_state(table_id)
+    if state.balance == 0 and not state.has_unready_orders and not state.has_pending_item_delivery:
+        await accounts.settle(account_id=account_id, order_ids=state.order_ids, actor_id=actor_id)

@@ -11,7 +11,6 @@ from restaurant_app.modules.m03_tables.adapters.outbound.models import (
     TableAccountModel,
 )
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItemModel, OrderModel
-from restaurant_app.modules.m05_kitchen.adapters.outbound.item_service import tracks_item_service
 from restaurant_app.modules.m05_kitchen.adapters.outbound.models import KitchenTicketModel
 from restaurant_app.modules.m06_payments.adapters.outbound.models import (
     PaymentModel,
@@ -103,7 +102,6 @@ class SqlAlchemyTableOverviewReader:
                 OrderItemModel,
                 func.coalesce(paid_items.c.paid_quantity, 0),
                 func.coalesce(paid_totals.c.paid, ZERO),
-                tracks_item_service(orders.c.id).correlate(orders),
             )
             .select_from(RestaurantTableModel)
             .outerjoin(open_accounts, open_accounts.c.table_id == RestaurantTableModel.id)
@@ -130,12 +128,10 @@ class SqlAlchemyTableOverviewReader:
             order_views = []
             for order_id, order_rows in groupby(rows, key=lambda row: row[1]):
                 lines = list(order_rows)
-                table, _, status, total, kitchen, is_served, _, _, paid_amount, tracked = lines[0]
+                table, _, status, total, kitchen, is_served, _, _, paid_amount = lines[0]
                 if order_id is None:
                     continue
-                can_charge = status == "CONFIRMED" and (
-                    is_served or (kitchen == "READY" and not tracked)
-                )
+                can_charge = status == "CONFIRMED" and (is_served or kitchen == "READY")
                 items = [(row[6], row[7]) for row in lines if row[6] is not None]
                 allocated = sum((item.unit_price_snapshot * paid for item, paid in items), ZERO)
                 remaining = sum(

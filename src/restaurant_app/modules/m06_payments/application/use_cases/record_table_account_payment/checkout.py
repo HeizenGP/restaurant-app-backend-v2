@@ -152,7 +152,11 @@ class RecordTableCheckout:
             if index == 0 and items:
                 await self._accounts.record_allocations(request, items)
                 allocation_request_id = request
-        if not has_unready_orders and total == state.balance:
+        if (
+            not has_unready_orders
+            and not state.has_pending_item_delivery
+            and total == state.balance
+        ):
             await self._accounts.settle(
                 account_id=state.id, order_ids=state.order_ids, actor_id=actor.user_id
             )
