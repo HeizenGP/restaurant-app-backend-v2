@@ -95,8 +95,6 @@ class RecordCollection:
                 raise PaymentConflictError(
                     "Pickup or delivery must be recorded before final payment"
                 )
-            if cents != remaining:
-                raise PaymentConflictError("Pickup or delivery requires the full remaining balance")
         if cents > remaining:
             raise PaymentConflictError(f"Amount {cents} exceeds remaining balance {remaining}")
 

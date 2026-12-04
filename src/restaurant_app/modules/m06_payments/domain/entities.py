@@ -150,7 +150,25 @@ class TableAccountChargeState:
     total_amount: Decimal
     paid_amount: Decimal
     unserved_order_ids: tuple[UUID, ...] = ()
+    ready_order_ids: tuple[UUID, ...] = ()
 
     @property
     def balance(self) -> Decimal:
         return self.total_amount - self.paid_amount
+
+    @property
+    def has_unready_orders(self) -> bool:
+        return any(status != "CONFIRMED" for status in self.order_statuses) or bool(
+            self.unserved_order_ids
+        )
+
+    @property
+    def chargeable_order_ids(self) -> frozenset[UUID]:
+        if self.ready_order_ids:
+            return frozenset(self.ready_order_ids)
+        unready = set(self.unserved_order_ids)
+        return frozenset(
+            order_id
+            for order_id, status in zip(self.order_ids, self.order_statuses, strict=False)
+            if status == "CONFIRMED" and order_id not in unready
+        )

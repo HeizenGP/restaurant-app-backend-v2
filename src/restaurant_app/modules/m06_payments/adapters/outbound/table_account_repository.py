@@ -172,7 +172,13 @@ class SqlAlchemyTableAccountRepository:
             ).all()
         )
         chargeable_ids = ready_order_ids | served_order_ids
-        unserved = tuple(order.id for order in orders if order.id not in chargeable_ids)
+        ready = tuple(
+            order.id
+            for order in orders
+            if order.status == "CONFIRMED" and order.id in chargeable_ids
+        )
+        ready_set = set(ready)
+        unserved = tuple(order.id for order in orders if order.id not in ready_set)
         return TableAccountChargeState(
             id=account.id,
             table_id=account.table_id,
@@ -181,6 +187,7 @@ class SqlAlchemyTableAccountRepository:
             total_amount=total,
             paid_amount=paid,
             unserved_order_ids=unserved,
+            ready_order_ids=ready,
         )
 
     async def record_payment(

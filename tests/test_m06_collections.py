@@ -190,7 +190,7 @@ async def test_replay_does_not_record_again_and_payment_state_is_derived() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("modality", "kind"), [("PICKUP", "PICKED_UP"), ("DELIVERY", "DELIVERED")])
-async def test_remote_final_collection_requires_handover_and_exact_balance(
+async def test_remote_collection_requires_handover_and_allows_mixed_partial_payments(
     modality: str, kind: str
 ) -> None:
     owner = principal(RoleCode.CUSTOMER)
@@ -208,13 +208,23 @@ async def test_remote_final_collection_requires_handover_and_exact_balance(
         )
     handovers.has_handover.assert_awaited_with(record.id, kind=kind)
     handovers.has_handover.return_value = True
+    # Partial leg (e.g. mixed payment) is allowed up to remaining balance
+    await handler(
+        actor=cashier,
+        order_id=record.id,
+        amount=Decimal("2.00"),
+        method_code="EFECTIVO",
+        request_key="partial",
+    )
+    assert payments.record_collection.await_args.kwargs["amount"] == Decimal("2.00")
+    # Overpayment is still rejected
     with pytest.raises(PaymentConflictError):
         await handler(
             actor=cashier,
             order_id=record.id,
-            amount=Decimal("2.00"),
+            amount=Decimal("5.01"),
             method_code="EFECTIVO",
-            request_key="partial",
+            request_key="overpay",
         )
     await handler(
         actor=cashier,
@@ -224,3 +234,137 @@ async def test_remote_final_collection_requires_handover_and_exact_balance(
         request_key="final",
     )
     assert payments.record_collection.await_args.kwargs["amount"] == Decimal("5.00")
+
+
+@pytest.mark.asyncio
+async def test_table_checkout_allows_charging_ready_orders_while_others_are_in_kitchen() -> None:
+    from restaurant_app.modules.m06_payments.application.use_cases.record_table_account_payment.checkout import (
+        RecordTableCheckout,
+    )
+    from restaurant_app.modules.m06_payments.domain.entities import (
+        TableAccountChargeState,
+        TableAccountLine,
+        TableAccountOrder,
+        TableAccountSummary,
+    )
+
+    cashier = principal(RoleCode.CASHIER)
+    table_id = uuid4()
+    account_id = uuid4()
+    ready_order_id = uuid4()
+    cooking_order_id = uuid4()
+    ready_item_id = uuid4()
+    cooking_item_id = uuid4()
+    now = datetime.now(UTC)
+
+    state = TableAccountChargeState(
+        id=account_id,
+        table_id=table_id,
+        order_ids=(ready_order_id, cooking_order_id),
+        order_statuses=("CONFIRMED", "CONFIRMED"),
+        total_amount=Decimal("45.00"),
+        paid_amount=Decimal("0.00"),
+        unserved_order_ids=(cooking_order_id,),
+        ready_order_ids=(ready_order_id,),
+    )
+    summary = TableAccountSummary(
+        id=account_id,
+        table_id=table_id,
+        table_code="M1",
+        status="OPEN",
+        customer_user_id=None,
+        guest_session_id=None,
+        opened_at=now,
+        closed_at=None,
+        total_amount=Decimal("45.00"),
+        advance_amount=Decimal("0.00"),
+        paid_amount=Decimal("0.00"),
+        balance=Decimal("45.00"),
+        supports_item_selection=True,
+        orders=(
+            TableAccountOrder(
+                id=ready_order_id,
+                status="CONFIRMED",
+                total_amount=Decimal("30.00"),
+                paid_amount=Decimal("0.00"),
+                created_at=now,
+                kitchen_status="READY",
+                fulfillment_kind=None,
+                lines=(
+                    TableAccountLine(
+                        product_id=uuid4(),
+                        product_name="Chaufa",
+                        quantity=1,
+                        unit_price=Decimal("30.00"),
+                        item_id=ready_item_id,
+                        paid_quantity=0,
+                    ),
+                ),
+            ),
+            TableAccountOrder(
+                id=cooking_order_id,
+                status="CONFIRMED",
+                total_amount=Decimal("15.00"),
+                paid_amount=Decimal("0.00"),
+                created_at=now,
+                kitchen_status="PREPARING",
+                fulfillment_kind=None,
+                lines=(
+                    TableAccountLine(
+                        product_id=uuid4(),
+                        product_name="Wantan",
+                        quantity=1,
+                        unit_price=Decimal("15.00"),
+                        item_id=cooking_item_id,
+                        paid_quantity=0,
+                    ),
+                ),
+            ),
+        ),
+        payments=(),
+    )
+    repo = SimpleNamespace(
+        lock_checkout=AsyncMock(),
+        find_request=AsyncMock(return_value=None),
+        open_account_state=AsyncMock(return_value=state),
+        get_summary=AsyncMock(return_value=summary),
+        record_payment=AsyncMock(return_value=uuid4()),
+        record_allocations=AsyncMock(),
+        settle=AsyncMock(),
+    )
+    checkout = RecordTableCheckout(repo)
+
+    # Full-balance checkout without items is rejected while another order is in kitchen
+    with pytest.raises(PaymentConflictError):
+        await checkout(
+            actor=cashier,
+            table_id=table_id,
+            account_id=account_id,
+            key="k-full",
+            legs=((Decimal("45.00"), "EFECTIVO", None),),
+            items={},
+        )
+
+    # Attempting to charge an item from the order still in kitchen is rejected
+    with pytest.raises(PaymentConflictError):
+        await checkout(
+            actor=cashier,
+            table_id=table_id,
+            account_id=account_id,
+            key="k-cooking",
+            legs=((Decimal("15.00"), "EFECTIVO", None),),
+            items={cooking_item_id: 1},
+        )
+
+    # Charging the READY (even unserved) order succeeds and does NOT settle the table
+    await checkout(
+        actor=cashier,
+        table_id=table_id,
+        account_id=account_id,
+        key="k-ready",
+        legs=((Decimal("30.00"), "YAPE", "123456"),),
+        items={ready_item_id: 1},
+    )
+    repo.record_payment.assert_awaited_once()
+    repo.record_allocations.assert_awaited_once()
+    repo.settle.assert_not_awaited()

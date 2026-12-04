@@ -119,6 +119,27 @@ async def test_register_and_item_checkout_are_atomic_and_attributable(
         assert not await database.fetchval(
             "SELECT is_occupied FROM public.restaurant_tables WHERE id=$1", table_id
         )
+        search = {
+            "table_code": account_data["table_code"].lower(),
+            "reference_code": "23456",
+            "current_shift": "true",
+            "is_void": "false",
+            "limit": 1,
+        }
+        payments_path = f"{prefix}/payments"
+        matching = client.get(payments_path, headers=cashier, params=search)
+        assert matching.status_code == 200, matching.text
+        assert [row["reference_code"] for row in matching.json()] == ["912345678"]
+        assert matching.json()[0]["cash_shift_id"] == shift_id
+        for unmatched in (
+            {"table_code": "otra-mesa"},
+            {"reference_code": "9%8"},
+            {"offset": 1},
+        ):
+            response = client.get(payments_path, headers=cashier, params=search | unmatched)
+            assert response.status_code == 200, response.text
+            assert response.json() == []
+
         close = client.post(
             f"{prefix}/cash-shifts/{shift_id}/close", headers=cashier, json={"counted_cash": 127}
         )
@@ -126,8 +147,9 @@ async def test_register_and_item_checkout_are_atomic_and_attributable(
         assert Decimal(close.json()["difference"]) == Decimal(1)
         assert Decimal(close.json()["totals"]["YAPE"]) == Decimal(4)
         assert client.get(f"{prefix}/cash-shifts/current", headers=cashier).json() is None
+        assert client.get(payments_path, headers=cashier, params=search).json() == []
         history = client.get(
-            f"{prefix}/payments", headers=cashier, params={"method": "YAPE", "is_void": "false"}
+            payments_path, headers=cashier, params=search | {"current_shift": "false"}
         )
         assert history.status_code == 200, history.text
         assert len(history.json()) == 1

@@ -55,18 +55,37 @@ class RecordTableCheckout:
         state = await self._accounts.open_account_state(table_id)
         if state.id != account_id:
             raise PaymentConflictError("La cuenta cambió. Vuelve a abrir el cobro")
-        if any(status != "CONFIRMED" for status in state.order_statuses) or state.unserved_order_ids:
-            raise PaymentConflictError("Todos los pedidos deben estar listos para cobrar")
+        chargeable_order_ids = state.chargeable_order_ids
+        if not chargeable_order_ids:
+            raise PaymentConflictError(
+                "No hay pedidos listos en cocina o servidos para cobrar en esta mesa"
+            )
+        has_unready_orders = state.has_unready_orders
+        if has_unready_orders and not items:
+            raise PaymentConflictError(
+                "Hay pedidos aún en cocina. Selecciona solo los productos listos para cobrar"
+            )
         expected = state.balance
         if items:
             summary = await self._accounts.get_summary(account_id)
             if not summary.supports_item_selection:
-                raise PaymentConflictError("Esta cuenta tiene cobros previos sin desglose. Cobra el saldo completo")
-            available = {line.item_id: line for order in summary.orders for line in order.lines}
+                raise PaymentConflictError(
+                    "Esta cuenta tiene cobros previos sin desglose. Cobra el saldo completo"
+                )
+            available = {
+                line.item_id: line
+                for order in summary.orders
+                if order.id in chargeable_order_ids
+                for line in order.lines
+            }
             expected = Decimal("0.00")
             for item, quantity in items.items():
                 line = available.get(item)
-                if line is None or not 0 < quantity <= line.quantity - line.paid_quantity:
+                if line is None:
+                    raise PaymentConflictError(
+                        "Solo se pueden cobrar productos de pedidos listos en cocina o servidos"
+                    )
+                if not 0 < quantity <= line.quantity - line.paid_quantity:
                     raise PaymentConflictError("Una cantidad seleccionada ya se cobró o cambió")
                 expected += line.unit_price * quantity
         total = sum((amount for amount, _, _ in normalized), Decimal("0.00"))
@@ -82,6 +101,6 @@ class RecordTableCheckout:
             if index == 0 and items:
                 await self._accounts.record_allocations(request, items)
                 allocation_request_id = request
-        if total == state.balance:
+        if not has_unready_orders and total == state.balance:
             await self._accounts.settle(account_id=state.id, order_ids=state.order_ids, actor_id=actor.user_id)
         return await self._accounts.get_summary(state.id)

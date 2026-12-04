@@ -82,6 +82,9 @@ async def list_all_payments(
     resource_id: UUID | None = None,
     is_void: bool | None = None,
     cash_shift_id: UUID | None = None,
+    current_shift: bool = False,
+    table_code: Annotated[str | None, Query(max_length=128)] = None,
+    reference_code: Annotated[str | None, Query(max_length=128)] = None,
 ) -> list[PaymentRecordResponse]:
     """Page and filter immutable collection records, including historical advances."""
     if (since and until and until < since) or until == date.max:
@@ -133,6 +136,17 @@ async def list_all_payments(
         )
     if cash_shift_id:
         statement = statement.where(PaymentModel.cash_shift_id == cash_shift_id)
+    if current_shift:
+        open_shift_id = (
+            select(CashShiftModel.id).where(CashShiftModel.closed_at.is_(None)).scalar_subquery()
+        )
+        statement = statement.where(PaymentModel.cash_shift_id == open_shift_id)
+    if table_code and (code := table_code.strip()):
+        statement = statement.where(RestaurantTableModel.code.icontains(code, autoescape=True))
+    if reference_code and (reference := reference_code.strip()):
+        statement = statement.where(
+            PaymentModel.reference_code.icontains(reference, autoescape=True)
+        )
     if resource_id:
         statement = statement.where(
             or_(
