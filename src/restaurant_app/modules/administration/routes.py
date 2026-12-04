@@ -289,6 +289,17 @@ async def update_work_shift(
     return await _save_work_shift(session, body, shift_id)
 
 
+@router.delete("/work-shifts/{shift_id}", status_code=204)
+async def delete_work_shift(
+    shift_id: UUID, actor: AdminPrincipal, session: DatabaseSession
+) -> None:
+    shift = await session.get(WorkShift, shift_id)
+    if shift is None:
+        raise HTTPException(404, "No se encontró el turno")
+    await session.delete(shift)
+    await session.flush()
+
+
 async def _save_work_shift(
     session: DatabaseSession, body: WorkShiftInput, shift_id: UUID | None = None
 ) -> WorkShiftResponse:

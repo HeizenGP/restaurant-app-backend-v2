@@ -264,3 +264,83 @@ async def test_catalog_permissions_and_rejected_values(database: asyncpg.Connect
             == 404
         )
     assert await database.fetchval("SELECT count(*) FROM public.stock_movements") == 0
+
+
+@pytest.mark.asyncio
+async def test_count_history_verifies_matches_and_replays_without_duplicate_adjustments(
+    database: asyncpg.Connection,
+) -> None:
+    admin_id, email = await create_actor(database, "ADMIN")
+    other_id, other_email = await create_actor(database, "ADMIN")
+    await database.execute(
+        "UPDATE public.users SET display_name = $2 WHERE id = $1", admin_id, "Ana Rojas"
+    )
+    await database.execute(
+        "UPDATE public.users SET display_name = $2 WHERE id = $1", other_id, "Bruno Perez"
+    )
+    category = await database.fetchval(
+        "INSERT INTO public.categories(name) VALUES ('Conteo de prueba') RETURNING id"
+    )
+    product = await database.fetchval(
+        "INSERT INTO public.products(category_id, name, price, stock_qty) "
+        "VALUES ($1, 'Arroz', 20, 10) RETURNING id", category
+    )
+    matched = await database.fetchval(
+        "INSERT INTO public.products(category_id, name, price, stock_qty) "
+        "VALUES ($1, 'Bebida', 4, 3) RETURNING id", category
+    )
+    count_id = uuid4()
+    base = "/api/v1/catalog/stock/count-sessions"
+    path = f"{base}/{count_id}"
+    adjust = {
+        "count_session_id": str(count_id),
+        "quantity": 7,
+        "expected_quantity": 10,
+        "reason": "Conteo del turno",
+    }
+
+    with api_client() as client:
+        headers = bearer(client, email)
+        other = bearer(client, other_email)
+        for _ in range(2):
+            adjusted = client.put(f"/api/v1/catalog/products/{product}/stock", json=adjust, headers=headers)
+            assert adjusted.status_code == 200, adjusted.text
+        assert client.get(base, headers=headers).json() == []
+        assert client.get(path, headers=headers).status_code == 404
+        matches = {"matches": [{"product_id": str(matched), "quantity": 3}]}
+        rejected = client.put(path, json=matches, headers=other)
+        assert rejected.status_code == 409, rejected.text
+        stale = client.put(path, json={"matches": [{"product_id": str(matched), "quantity": 4}]}, headers=headers)
+        assert stale.status_code == 409, stale.text
+        closed = client.put(path, json=matches, headers=headers)
+        assert closed.status_code == 200, closed.text
+        result = closed.json()
+        assert result["actor_name"] == "Ana Rojas"
+        assert result["finished_at"]
+        assert client.put(path, json=matches, headers=headers).json() == result
+        assert client.get(path, headers=headers).json() == result
+        assert client.get(base, headers=other).json() == [result]
+        entries = {entry["product_name"]: entry for entry in result["entries"]}
+        assert entries["Bebida"] == {
+            "product_name": "Bebida", "before": 3, "counted": 3,
+            "movement_id": None, "reason": None,
+        }
+        assert entries["Arroz"]["before"] == 10
+        assert entries["Arroz"]["counted"] == 7
+        assert entries["Arroz"]["reason"] == "Conteo del turno"
+        assert entries["Arroz"]["movement_id"]
+        assert client.put(f"/api/v1/catalog/products/{matched}/stock", json={
+            **adjust, "quantity": 2, "expected_quantity": 3,
+        }, headers=headers).status_code == 409
+
+        match_only = client.put(f"{base}/{uuid4()}", json=matches, headers=headers)
+        assert match_only.status_code == 200, match_only.text
+        assert match_only.json()["entries"] == [entries["Bebida"]]
+        assert client.get(base, params={"limit": 1}, headers=other).json() == [match_only.json()]
+        assert client.get(base, params={"limit": 1, "offset": 1}, headers=other).json() == [result]
+
+    assert await database.fetchval(
+        "SELECT count(*) FROM public.stock_movements WHERE count_session_id = $1 AND actor_user_id = $2",
+        count_id, admin_id,
+    ) == 1
+    assert await database.fetchval("SELECT stock_qty FROM public.products WHERE id = $1", matched) == 3

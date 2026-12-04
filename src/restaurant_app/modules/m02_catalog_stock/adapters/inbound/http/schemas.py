@@ -54,10 +54,26 @@ class ProductPatchRequest(StrictRequest):
 
 
 class StockSetRequest(StrictRequest):
+    count_session_id: UUID | None = None
     quantity: int = Field(ge=0, le=2_147_483_647)
     expected_quantity: int | None = Field(default=None, ge=0, le=2_147_483_647)
     reason: str = Field(min_length=1, max_length=300)
     minimum_stock: int | None = Field(default=None, ge=0, le=2_147_483_647)
+
+
+class MatchedCountEntry(StrictRequest):
+    product_id: UUID
+    quantity: int = Field(ge=0, le=2_147_483_647)
+
+
+class FinishStockCountRequest(StrictRequest):
+    matches: list[MatchedCountEntry] = Field(max_length=10000)
+
+    @model_validator(mode="after")
+    def unique_products(self) -> Self:
+        if len({entry.product_id for entry in self.matches}) != len(self.matches):
+            raise ValueError("Cada producto debe aparecer una sola vez.")
+        return self
 
 
 class AvailabilityRequest(StrictRequest):

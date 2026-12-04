@@ -14,7 +14,7 @@ from sqlalchemy import (
     String,
     text,
 )
-from sqlalchemy.dialects.postgresql import TIMESTAMP
+from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -68,6 +68,22 @@ class ProductModel(Base):
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
+class StockCountSessionModel(Base):
+    """A closed count preserves the staff name and verified results as snapshots."""
+
+    __tablename__ = "stock_count_sessions"
+    __table_args__ = (
+        Index("ix_stock_count_sessions_finished", text("finished_at DESC"), "id"),
+        {"schema": "public"},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("public.users.id", ondelete="RESTRICT"))
+    actor_name: Mapped[str | None] = mapped_column(String(160))
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    entries: Mapped[list[dict[str, object]] | None] = mapped_column(JSONB)
+
+
 class StockMovementModel(Base):
     """Immutable audit movement for finished-product stock."""
 
@@ -94,6 +110,9 @@ class StockMovementModel(Base):
     reason: Mapped[str | None] = mapped_column(String(300))
     quantity_delta: Mapped[int] = mapped_column(Integer, nullable=False)
     quantity_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    count_session_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("public.stock_count_sessions.id", ondelete="RESTRICT")
+    )
     order_item_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("public.order_items.id", ondelete="RESTRICT"),
@@ -119,4 +138,12 @@ Index(
     "ix_stock_movements_product_recorded",
     StockMovementModel.product_id,
     StockMovementModel.recorded_at.desc(),
+)
+
+Index(
+    "ux_stock_movements_count_session_product",
+    StockMovementModel.count_session_id,
+    StockMovementModel.product_id,
+    unique=True,
+    postgresql_where=StockMovementModel.count_session_id.is_not(None),
 )

@@ -42,6 +42,7 @@ APP_TABLES = {
     "restaurant_tables",
     "roles",
     "stock_movements",
+    "stock_count_sessions",
     "table_accounts",
     "user_roles",
     "user_addresses",
@@ -68,6 +69,7 @@ EXPLICIT_INDEXES = {
     "ix_products_category_available",
     "ix_sessions_user_expiry",
     "ix_stock_movements_product_recorded",
+    "ix_stock_count_sessions_finished",
     "ix_user_roles_role_code_user_id",
     "ix_user_addresses_user_default",
     "ix_user_addresses_user_id",
@@ -77,6 +79,7 @@ EXPLICIT_INDEXES = {
     "ix_table_accounts_table_opened",
     "ux_table_accounts_one_open_per_table",
     "ux_stock_movements_order_item",
+    "ux_stock_movements_count_session_product",
     "ux_users_email_ci",
 }
 
@@ -123,6 +126,7 @@ MUTABLE_TABLES = (
     "idempotency_requests",
     "kitchen_tickets",
     "stock_movements",
+    "stock_count_sessions",
     "order_items",
     "orders",
     "table_accounts",

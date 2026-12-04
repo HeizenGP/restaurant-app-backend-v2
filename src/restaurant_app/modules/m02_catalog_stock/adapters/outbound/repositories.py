@@ -5,6 +5,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,12 +13,14 @@ from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel
 from restaurant_app.modules.m02_catalog_stock.adapters.outbound.models import (
     CategoryModel,
     ProductModel,
+    StockCountSessionModel,
     StockMovementModel,
 )
 from restaurant_app.modules.m02_catalog_stock.domain.entities import Category, Product
 from restaurant_app.modules.m02_catalog_stock.domain.errors import (
     CategoryNameConflictError,
     CategoryNotFoundError,
+    InvalidCatalogValueError,
     ProductNotFoundError,
     StaleStockQuantityError,
 )
@@ -224,6 +227,113 @@ class SqlAlchemyCatalogRepository:
         await self._session.flush()
         return self._product(model)
 
+    async def _lock_count_session(
+        self, session_id: UUID, actor_id: UUID
+    ) -> StockCountSessionModel:
+        await self._session.execute(
+            insert(StockCountSessionModel)
+            .values(id=session_id, actor_id=actor_id)
+            .on_conflict_do_nothing(index_elements=[StockCountSessionModel.id])
+        )
+        result = await self._session.scalars(
+            select(StockCountSessionModel)
+            .where(StockCountSessionModel.id == session_id)
+            .with_for_update()
+        )
+        count = result.one()
+        if count.actor_id != actor_id:
+            raise StaleStockQuantityError("El conteo pertenece a otro usuario.")
+        return count
+
+    @staticmethod
+    def _count_result(count: StockCountSessionModel) -> dict[str, object]:
+        return {
+            "id": count.id,
+            "actor_name": count.actor_name,
+            "finished_at": count.finished_at,
+            "entries": count.entries,
+        }
+
+    async def list_count_sessions(self, *, limit: int, offset: int) -> list[dict[str, object]]:
+        result = await self._session.scalars(
+            select(StockCountSessionModel)
+            .where(StockCountSessionModel.finished_at.is_not(None))
+            .order_by(StockCountSessionModel.finished_at.desc(), StockCountSessionModel.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        return [self._count_result(count) for count in result]
+
+    async def get_closed_count(
+        self, session_id: UUID, *, actor_id: UUID
+    ) -> dict[str, object] | None:
+        count = await self._session.scalar(
+            select(StockCountSessionModel).where(
+                StockCountSessionModel.id == session_id,
+                StockCountSessionModel.actor_id == actor_id,
+                StockCountSessionModel.finished_at.is_not(None),
+            )
+        )
+        return None if count is None else self._count_result(count)
+
+    async def finish_count_session(
+        self, session_id: UUID, *, actor_id: UUID, matches: dict[UUID, int]
+    ) -> dict[str, object]:
+        count = await self._lock_count_session(session_id, actor_id)
+        if count.finished_at is not None:
+            return self._count_result(count)
+
+        records = await self._session.execute(
+            select(StockMovementModel, ProductModel.name)
+            .join(ProductModel, ProductModel.id == StockMovementModel.product_id)
+            .where(StockMovementModel.count_session_id == session_id)
+            .order_by(ProductModel.name, ProductModel.id)
+        )
+        entries: list[dict[str, object]] = []
+        adjusted = set()
+        for movement, name in records:
+            assert movement.quantity_after is not None
+            adjusted.add(movement.product_id)
+            entries.append({
+                "product_name": name,
+                "before": movement.quantity_after - movement.quantity_delta,
+                "counted": movement.quantity_after,
+                "movement_id": str(movement.id),
+                "reason": movement.reason,
+            })
+
+        remaining = matches.keys() - adjusted
+        if remaining:
+            products = await self._session.scalars(
+                select(ProductModel)
+                .where(ProductModel.id.in_(remaining))
+                .order_by(ProductModel.id)
+                .with_for_update()
+            )
+            current = {product.id: product for product in products}
+            if current.keys() != remaining:
+                raise StaleStockQuantityError("Un producto ya no está disponible.")
+            for product in current.values():
+                if product.stock_qty != matches[product.id]:
+                    raise StaleStockQuantityError(f"El stock cambió para {product.name}.")
+                entries.append({
+                    "product_name": product.name,
+                    "before": product.stock_qty,
+                    "counted": product.stock_qty,
+                    "movement_id": None,
+                    "reason": None,
+                })
+        if not entries:
+            raise InvalidCatalogValueError("El conteo no tiene resultados para guardar.")
+
+        count.actor_name = await self._session.scalar(
+            select(UserModel.display_name).where(UserModel.id == actor_id)
+        )
+        count.finished_at = await self._session.scalar(select(func.clock_timestamp()))
+        count.entries = entries
+        await self._session.flush()
+        return self._count_result(count)
+
     async def set_stock(
         self,
         product_id: UUID,
@@ -233,11 +343,27 @@ class SqlAlchemyCatalogRepository:
         reason: str | None = None,
         minimum_stock: int | None = None,
         expected_quantity: int | None = None,
+        count_session_id: UUID | None = None,
     ) -> Product:
+        count = (
+            await self._lock_count_session(count_session_id, actor_id)
+            if count_session_id is not None else None
+        )
         statement = select(ProductModel).where(ProductModel.id == product_id).with_for_update()
         model = (await self._session.scalars(statement)).one_or_none()
         if model is None:
             raise ProductNotFoundError
+        if count is not None:
+            existing = await self._session.scalar(
+                select(StockMovementModel).where(
+                    StockMovementModel.count_session_id == count.id,
+                    StockMovementModel.product_id == product_id,
+                )
+            )
+            if existing is not None and existing.quantity_after == quantity:
+                return self._product(model)
+            if existing is not None or count.finished_at is not None:
+                raise StaleStockQuantityError("El producto o el conteo ya fue confirmado.")
         if expected_quantity is not None and model.stock_qty != expected_quantity:
             raise StaleStockQuantityError(
                 "El stock cambió. Actualiza las existencias y vuelve a ajustar"
@@ -254,6 +380,7 @@ class SqlAlchemyCatalogRepository:
                     reason=reason,
                     quantity_delta=delta,
                     quantity_after=quantity,
+                    count_session_id=count_session_id,
                     order_item_id=None,
                     actor_user_id=actor_id,
                 )

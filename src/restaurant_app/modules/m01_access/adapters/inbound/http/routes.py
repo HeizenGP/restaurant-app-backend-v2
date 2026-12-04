@@ -5,6 +5,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import delete
 
 from restaurant_app.core.dependencies import AppSettings, DatabaseSession
 from restaurant_app.modules.administration.audit_store import record_access
@@ -42,6 +44,7 @@ from restaurant_app.modules.m01_access.adapters.outbound import (
     SqlAlchemyUserAddressRepository,
     SqlAlchemyUserRepository,
 )
+from restaurant_app.modules.m01_access.adapters.outbound.models import UserRoleModel
 from restaurant_app.modules.m01_access.application.use_cases import (
     AssignUserRole,
     LoginUser,
@@ -384,7 +387,40 @@ async def update_user_status(
         user_id=user_id,
         is_active=payload.is_active,
     )
+    if not payload.is_active:
+        await SqlAlchemySessionRepository(session).revoke_all_for_user(
+            user_id, revoked_at=datetime.now(UTC)
+        )
     return UserResponse.from_domain(user)
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: SecretStr = Field(min_length=8, max_length=128)
+
+
+@users_router.post(
+    "/{user_id}/reset-password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Admin resets a staff member password and revokes active sessions",
+)
+async def admin_reset_password(
+    user_id: UUID,
+    payload: AdminResetPasswordRequest,
+    actor: AdminPrincipal,
+    session: DatabaseSession,
+) -> Response:
+    users = SqlAlchemyUserRepository(session)
+    target = await users.find_by_id(user_id)
+    if target is None or not any(role != RoleCode.CUSTOMER for role in target.roles):
+        raise UserNotFoundError(str(user_id))
+    if RoleCode.SUPER_ADMIN in target.roles and not actor.is_super_admin:
+        raise AuthorizationError("No puedes restablecer la contraseña de esta cuenta")
+    password_hash = get_password_hasher().hash(payload.new_password.get_secret_value())
+    await users.update_password_hash(user_id, password_hash)
+    await SqlAlchemySessionRepository(session).revoke_all_for_user(
+        user_id, revoked_at=datetime.now(UTC)
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @users_router.post(
@@ -404,6 +440,49 @@ async def assign_user_role(
         role=payload.role,
     )
     return UserResponse.from_domain(user)
+
+
+@users_router.delete(
+    "/{user_id}/roles/{role_code}",
+    response_model=UserResponse,
+    summary="Revoke one role from a staff member",
+)
+async def revoke_user_role(
+    user_id: UUID,
+    role_code: RoleCode,
+    actor: AdminPrincipal,
+    session: DatabaseSession,
+) -> UserResponse:
+    users = SqlAlchemyUserRepository(session)
+    target = await users.find_by_id(user_id)
+    if target is None:
+        raise UserNotFoundError(str(user_id))
+    if role_code == RoleCode.SUPER_ADMIN and not actor.is_super_admin:
+        raise AuthorizationError("Solo un superadministrador puede revocar ese rol")
+    if RoleCode.SUPER_ADMIN in target.roles and not actor.is_super_admin:
+        raise AuthorizationError("No puedes modificar los roles de esta cuenta")
+    if actor.user_id == user_id and role_code in {RoleCode.ADMIN, RoleCode.SUPER_ADMIN}:
+        raise AuthorizationError("No puedes revocarte tu propio rol de administrador")
+    if role_code not in target.roles:
+        return UserResponse.from_domain(target)
+    remaining_staff_roles = {
+        r for r in target.roles if r != role_code and r != RoleCode.CUSTOMER
+    }
+    if not remaining_staff_roles:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="El colaborador debe mantener al menos un rol operativo.",
+        )
+    await session.execute(
+        delete(UserRoleModel).where(
+            UserRoleModel.user_id == user_id,
+            UserRoleModel.role_code == role_code.value,
+        )
+    )
+    await session.flush()
+    updated = await users.find_by_id(user_id)
+    assert updated is not None
+    return UserResponse.from_domain(updated)
 
 
 @users_router.get(

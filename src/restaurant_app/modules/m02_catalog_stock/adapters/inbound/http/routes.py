@@ -1,15 +1,14 @@
 """REST endpoints for approved M02 RF-M02-01..04 only."""
 
 import base64
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
 import requests
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import AwareDatetime
-import re
 
 from restaurant_app.core.dependencies import DatabaseSession
 from restaurant_app.modules.m02_catalog_stock.adapters.inbound.http.dependencies import CatalogAdmin
@@ -19,6 +18,7 @@ from restaurant_app.modules.m02_catalog_stock.adapters.inbound.http.schemas impo
     CategoryRequest,
     CategoryResponse,
     CategorySettingsRequest,
+    FinishStockCountRequest,
     ImageUploadRequest,
     ImageUploadResponse,
     ProductCreateRequest,
@@ -115,6 +115,41 @@ async def list_stock_movements(
     )
 
 
+@router.get("/stock/count-sessions")
+async def list_stock_count_sessions(
+    actor: CatalogAdmin,
+    session: DatabaseSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[dict[str, object]]:
+    return await SqlAlchemyCatalogRepository(session).list_count_sessions(limit=limit, offset=offset)
+
+
+@router.get("/stock/count-sessions/{count_id}")
+async def get_closed_stock_count_session(
+    count_id: UUID, actor: CatalogAdmin, session: DatabaseSession
+) -> dict[str, object]:
+    assert actor.user_id is not None
+    count = await SqlAlchemyCatalogRepository(session).get_closed_count(
+        count_id, actor_id=actor.user_id
+    )
+    if count is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No hay un conteo finalizado con ese código.")
+    return count
+
+
+@router.put("/stock/count-sessions/{count_id}")
+async def finish_stock_count_session(
+    count_id: UUID, payload: FinishStockCountRequest, actor: CatalogAdmin, session: DatabaseSession
+) -> dict[str, object]:
+    assert actor.user_id is not None
+    return await SqlAlchemyCatalogRepository(session).finish_count_session(
+        count_id,
+        actor_id=actor.user_id,
+        matches={entry.product_id: entry.quantity for entry in payload.matches},
+    )
+
+
 @router.post("/categories", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED)
 async def create_category(
     payload: CategoryRequest, actor: CatalogAdmin, session: DatabaseSession
@@ -173,7 +208,7 @@ async def set_stock(
     product_id: UUID, payload: StockSetRequest, actor: CatalogAdmin, session: DatabaseSession
 ) -> ProductResponse:
     product = await AdjustStock(SqlAlchemyCatalogRepository(session))(
-        actor=actor, product_id=product_id, quantity=payload.quantity, reason=payload.reason, minimum_stock=payload.minimum_stock, expected_quantity=payload.expected_quantity
+        actor=actor, product_id=product_id, quantity=payload.quantity, reason=payload.reason, minimum_stock=payload.minimum_stock, expected_quantity=payload.expected_quantity, count_session_id=payload.count_session_id
     )
     return ProductResponse.from_domain(product)
 
