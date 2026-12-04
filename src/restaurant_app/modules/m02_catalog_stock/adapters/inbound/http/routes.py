@@ -2,15 +2,19 @@
 
 import base64
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
 import requests
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, BaseModel, Field
+from sqlalchemy import text
 
 from restaurant_app.core.dependencies import DatabaseSession
+from restaurant_app.modules.m01_access.adapters.inbound.http.dependencies import CurrentPrincipal
+from restaurant_app.modules.m01_access.domain.entities import SessionKind
 from restaurant_app.modules.m02_catalog_stock.adapters.inbound.http.dependencies import CatalogAdmin
 from restaurant_app.modules.m02_catalog_stock.adapters.inbound.http.schemas import (
     AvailabilityRequest,
@@ -57,6 +61,119 @@ async def list_products(
 ) -> list[CatalogProductResponse]:
     products = await ListProducts(SqlAlchemyCatalogRepository(session))(category_id)
     return [CatalogProductResponse.from_domain(product) for product in products]
+
+
+class ProductReviewRequest(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=320)
+
+
+@router.get("/products/ratings")
+async def list_product_ratings(
+    session: DatabaseSession,
+) -> dict[str, dict[str, object]]:
+    rows = (
+        await session.execute(
+            text(
+                """
+                SELECT product_id::text, ROUND(AVG(rating)::numeric, 1), COUNT(*)
+                FROM public.product_reviews
+                GROUP BY product_id
+                """
+            )
+        )
+    ).all()
+    return {
+        str(row[0]): {"average": float(row[1]), "count": int(row[2])}
+        for row in rows
+    }
+
+
+@router.get("/products/{product_id}/reviews")
+async def list_product_reviews(
+    product_id: UUID,
+    session: DatabaseSession,
+) -> dict[str, object]:
+    summary = (
+        await session.execute(
+            text(
+                """
+                SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 0), COUNT(*)
+                FROM public.product_reviews
+                WHERE product_id = :product_id
+                """
+            ),
+            {"product_id": product_id},
+        )
+    ).one()
+    rows = (
+        await session.execute(
+            text(
+                """
+                SELECT r.id::text, u.display_name, r.rating, r.comment, r.updated_at
+                FROM public.product_reviews r
+                JOIN public.users u ON u.id = r.user_id
+                WHERE r.product_id = :product_id
+                ORDER BY r.updated_at DESC
+                LIMIT 30
+                """
+            ),
+            {"product_id": product_id},
+        )
+    ).all()
+    return {
+        "average": float(summary[0] or 0),
+        "count": int(summary[1] or 0),
+        "reviews": [
+            {
+                "id": row[0],
+                "user_name": row[1],
+                "rating": int(row[2]),
+                "comment": row[3],
+                "updated_at": row[4].isoformat() if row[4] else None,
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.put("/products/{product_id}/reviews")
+async def upsert_product_review(
+    product_id: UUID,
+    payload: ProductReviewRequest,
+    principal: CurrentPrincipal,
+    session: DatabaseSession,
+) -> dict[str, object]:
+    if principal.kind is not SessionKind.USER or principal.user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Inicia sesión con tu cuenta para valorar este plato.",
+        )
+    comment = payload.comment.strip() if payload.comment else None
+    if comment == "":
+        comment = None
+    now = datetime.now(UTC)
+    await session.execute(
+        text(
+            """
+            INSERT INTO public.product_reviews (product_id, user_id, rating, comment, created_at, updated_at)
+            VALUES (:product_id, :user_id, :rating, :comment, :now, :now)
+            ON CONFLICT (product_id, user_id) DO UPDATE
+            SET rating = EXCLUDED.rating,
+                comment = EXCLUDED.comment,
+                updated_at = EXCLUDED.updated_at
+            """
+        ),
+        {
+            "product_id": product_id,
+            "user_id": principal.user_id,
+            "rating": payload.rating,
+            "comment": comment,
+            "now": now,
+        },
+    )
+    await session.flush()
+    return await list_product_reviews(product_id, session)
 
 
 @router.get("/products", response_model=list[CatalogProductResponse])
