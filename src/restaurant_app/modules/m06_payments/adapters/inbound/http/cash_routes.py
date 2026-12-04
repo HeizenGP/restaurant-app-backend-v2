@@ -120,7 +120,8 @@ async def summarize_cash_shifts(
         shift_moves = movement_totals.get(shift.id, {})
         cash_in = shift_moves.get("IN", Decimal(0))
         cash_out = shift_moves.get("OUT", Decimal(0))
-        expected = shift.initial_amount + methods.get("EFECTIVO", Decimal(0)) + cash_in - cash_out
+        # Caja chica se controla aparte: no suma ni descuenta del efectivo esperado de la caja principal.
+        expected = shift.initial_amount + methods.get("EFECTIVO", Decimal(0))
         cash_diff = shift.counted_cash - expected if shift.counted_cash is not None else None
         counted_by_method: dict[str, Decimal] = {}
         differences_by_method: dict[str, Decimal] = {}
