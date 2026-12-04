@@ -420,6 +420,13 @@ async def admin_reset_password(
     await SqlAlchemySessionRepository(session).revoke_all_for_user(
         user_id, revoked_at=datetime.now(UTC)
     )
+    await record_access(
+        session,
+        action="PASSWORD_RESET",
+        actor_id=actor.user_id,
+        success=True,
+        resource_id=str(user_id),
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

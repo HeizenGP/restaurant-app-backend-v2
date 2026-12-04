@@ -29,12 +29,18 @@ class AuditEvent(Base):
 
 
 async def record_access(
-    session: AsyncSession, *, action: str, actor_id: UUID | None, success: bool
+    session: AsyncSession,
+    *,
+    action: str,
+    actor_id: UUID | None,
+    success: bool,
+    resource_id: str | None = None,
 ) -> None:
     session.add(
         AuditEvent(
             actor_id=actor_id,
             resource="access",
+            resource_id=resource_id,
             action=action,
             outcome="SUCCESS" if success else "REJECTED",
         )
