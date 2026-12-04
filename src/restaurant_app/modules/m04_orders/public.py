@@ -67,6 +67,7 @@ class KitchenOrderLine:
     product_id: UUID
     product_name_snapshot: str
     quantity: int
+    notes: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +126,12 @@ class SqlAlchemyKitchenOrderReader:
         by_order: dict[UUID, list[KitchenOrderLine]] = {order.id: [] for order in orders}
         for line in lines:
             by_order[line.order_id].append(
-                KitchenOrderLine(line.product_id, line.product_name_snapshot, line.quantity)
+                KitchenOrderLine(
+                    line.product_id,
+                    line.product_name_snapshot,
+                    line.quantity,
+                    notes=line.notes,
+                )
             )
         return {
             order.id: OrderForKitchen(
