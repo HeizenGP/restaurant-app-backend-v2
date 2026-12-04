@@ -10,6 +10,37 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from restaurant_app.core.database import Base
 
+DEFAULT_AREAS: list[dict[str, Any]] = [
+    {
+        "id": "salon-principal",
+        "name": "Salón Principal",
+        "description": "Área principal de mesas",
+        "is_active": True,
+        "sort_order": 0,
+    },
+    {
+        "id": "terraza",
+        "name": "Terraza",
+        "description": "Zona exterior / abierta",
+        "is_active": True,
+        "sort_order": 1,
+    },
+    {
+        "id": "barra",
+        "name": "Barra",
+        "description": "Atención rápida en barra",
+        "is_active": True,
+        "sort_order": 2,
+    },
+    {
+        "id": "vip",
+        "name": "VIP",
+        "description": "Salón privado",
+        "is_active": True,
+        "sort_order": 3,
+    },
+]
+
 
 class RestaurantSetting(Base):
     __tablename__ = "restaurant_settings"
@@ -28,6 +59,30 @@ async def get_setting(
     return (await session.execute(statement)).scalar_one()
 
 
+async def get_setting_or_default(
+    session: AsyncSession,
+    section: str,
+    default: Mapping[str, Any],
+    *,
+    share_lock: bool = False,
+) -> Mapping[str, Any]:
+    statement = select(RestaurantSetting.configuration).where(RestaurantSetting.section == section)
+    if share_lock:
+        statement = statement.with_for_update(read=True)
+    value = (await session.execute(statement)).scalar_one_or_none()
+    return default if value is None else value
+
+
 async def enabled_staff_payment_methods(session: AsyncSession) -> list[str]:
     data = await get_setting(session, "payment-methods", share_lock=True)
     return list(data["enabled"])
+
+
+async def enabled_modalities(session: AsyncSession) -> list[str]:
+    data = await get_setting_or_default(
+        session,
+        "modalities",
+        {"enabled": ["LOCAL", "PICKUP", "DELIVERY"]},
+        share_lock=True,
+    )
+    return list(data.get("enabled", ["LOCAL", "PICKUP", "DELIVERY"]))

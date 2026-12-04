@@ -104,11 +104,11 @@ async def test_cancel_restocks_only_unserved_table_orders(
     stock = await database.fetchval("SELECT stock_qty FROM public.products WHERE id=$1", product_id)
     assert stock == (4 if served else 5)
     movements = await database.fetch(
-        "SELECT kind, quantity_delta FROM public.stock_movements WHERE product_id=$1",
+        "SELECT kind, quantity_delta, quantity_after FROM public.stock_movements WHERE product_id=$1",
         product_id,
     )
-    expected = [("ORDER", -1)] if served else [("MANUAL", 1), ("ORDER", -1)]
-    assert sorted((row["kind"], row["quantity_delta"]) for row in movements) == expected
+    expected = [("ORDER", -1, 4)] if served else [("MANUAL", 1, 5), ("ORDER", -1, 4)]
+    assert sorted((row["kind"], row["quantity_delta"], row["quantity_after"]) for row in movements) == expected
 
 
 @pytest.mark.asyncio

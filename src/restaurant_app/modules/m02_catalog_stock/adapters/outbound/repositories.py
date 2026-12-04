@@ -1,5 +1,6 @@
 """SQLAlchemy Async implementation of M02 catalog and stock persistence."""
 
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -128,6 +129,8 @@ class SqlAlchemyCatalogRepository:
         offset: int = 0,
         product_id: UUID | None = None,
         kind: str | None = None,
+        recorded_from: datetime | None = None,
+        recorded_before: datetime | None = None,
     ) -> list[dict[str, object]]:
         statement = (
             select(StockMovementModel, ProductModel.name, UserModel.display_name)
@@ -141,6 +144,10 @@ class SqlAlchemyCatalogRepository:
             statement = statement.where(StockMovementModel.product_id == product_id)
         if kind is not None:
             statement = statement.where(StockMovementModel.kind == kind)
+        if recorded_from is not None:
+            statement = statement.where(StockMovementModel.recorded_at >= recorded_from)
+        if recorded_before is not None:
+            statement = statement.where(StockMovementModel.recorded_at < recorded_before)
         rows = (await self._session.execute(statement)).all()
         return [
             {
@@ -149,6 +156,10 @@ class SqlAlchemyCatalogRepository:
                 "product_name": name,
                 "kind": m.kind,
                 "quantity_delta": m.quantity_delta,
+                "quantity_before": (
+                    m.quantity_after - m.quantity_delta if m.quantity_after is not None else None
+                ),
+                "quantity_after": m.quantity_after,
                 "reason": m.reason,
                 "actor_name": actor_name,
                 "recorded_at": m.recorded_at.isoformat(),
@@ -242,6 +253,7 @@ class SqlAlchemyCatalogRepository:
                     kind="MANUAL",
                     reason=reason,
                     quantity_delta=delta,
+                    quantity_after=quantity,
                     order_item_id=None,
                     actor_user_id=actor_id,
                 )

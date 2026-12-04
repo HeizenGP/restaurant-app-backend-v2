@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 import requests
+from pydantic import AwareDatetime
 import re
 
 from restaurant_app.core.dependencies import DatabaseSession
@@ -99,8 +100,19 @@ async def list_stock_movements(
     offset: Annotated[int, Query(ge=0)] = 0,
     product_id: UUID | None = None,
     kind: str | None = None,
+    recorded_from: AwareDatetime | None = None,
+    recorded_before: AwareDatetime | None = None,
 ) -> list[dict[str, object]]:
-    return await SqlAlchemyCatalogRepository(session).list_stock_movements(limit=limit, offset=offset, product_id=product_id, kind=kind)
+    if recorded_from is not None and recorded_before is not None and recorded_from >= recorded_before:
+        raise HTTPException(status_code=422, detail="El rango de fechas no es válido.")
+    return await SqlAlchemyCatalogRepository(session).list_stock_movements(
+        limit=limit,
+        offset=offset,
+        product_id=product_id,
+        kind=kind,
+        recorded_from=recorded_from,
+        recorded_before=recorded_before,
+    )
 
 
 @router.post("/categories", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED)

@@ -131,6 +131,7 @@ EXPECTED_COLUMNS = {
         "product_id",
         "kind",
         "quantity_delta",
+        "quantity_after",
         "reason",
         "order_item_id",
         "actor_user_id",

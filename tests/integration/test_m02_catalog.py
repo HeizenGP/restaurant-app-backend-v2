@@ -149,13 +149,13 @@ async def test_catalog_crud_stock_audit_and_manual_availability(
 
     movements = await database.fetch(
         """
-        SELECT kind, quantity_delta, actor_user_id, order_item_id, recorded_at
+        SELECT kind, quantity_delta, quantity_after, actor_user_id, order_item_id, recorded_at
         FROM public.stock_movements WHERE product_id = $1
         """,
         UUID(product_id),
     )
     assert len(movements) == 2
-    assert sorted(row["quantity_delta"] for row in movements) == [4, 8]
+    assert sorted((row["quantity_delta"], row["quantity_after"]) for row in movements) == [(4, 12), (8, 8)]
     assert all(
         row["kind"] == "MANUAL"
         and row["actor_user_id"] == admin_id

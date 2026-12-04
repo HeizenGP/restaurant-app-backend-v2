@@ -12,13 +12,19 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from restaurant_app.core.database import Base
 from restaurant_app.core.dependencies import DatabaseSession
-from restaurant_app.modules.administration.settings import RestaurantSetting, get_setting
+from restaurant_app.modules.administration.settings import (
+    DEFAULT_AREAS,
+    RestaurantSetting,
+    get_setting,
+    get_setting_or_default,
+)
 from restaurant_app.modules.m01_access.adapters.inbound.http.dependencies import AdminPrincipal
 from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel, UserRoleModel
+from restaurant_app.modules.m03_tables.adapters.outbound.models import RestaurantTableModel
 
 router = APIRouter(prefix="/administration", tags=["Administration"])
 
-Section = Literal["restaurant", "payment-methods", "modalities"]
+Section = Literal["restaurant", "payment-methods", "modalities", "areas"]
 
 
 class RestaurantDetails(BaseModel):
@@ -33,6 +39,10 @@ class RestaurantDetails(BaseModel):
 
 class PaymentMethods(BaseModel):
     enabled: set[Literal["EFECTIVO", "YAPE", "PLIN", "TARJETA"]] = Field(min_length=1)
+    yape_number: str | None = Field(default=None, max_length=30)
+    yape_holder: str | None = Field(default=None, max_length=120)
+    plin_number: str | None = Field(default=None, max_length=30)
+    plin_holder: str | None = Field(default=None, max_length=120)
 
 
 class Modalities(BaseModel):
@@ -40,16 +50,57 @@ class Modalities(BaseModel):
     conditions: str | None = Field(default=None, max_length=1000)
 
 
+class RestaurantArea(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=200)
+    is_active: bool = True
+    sort_order: int = Field(default=0, ge=0, le=999)
+
+
+class AreasConfig(BaseModel):
+    items: list[RestaurantArea] = Field(min_length=1, max_length=40)
+
+
 @router.get("/settings/{section}")
 async def read_business_setting(
     section: Section, actor: AdminPrincipal, session: DatabaseSession
 ) -> dict:
+    if section == "areas":
+        return dict(
+            await get_setting_or_default(session, "areas", {"items": DEFAULT_AREAS})
+        )
     return dict(await get_setting(session, section))
+
+
+@router.get("/restaurant")
+async def read_public_restaurant(session: DatabaseSession) -> RestaurantDetails:
+    return RestaurantDetails.model_validate(
+        await get_setting_or_default(session, "restaurant", {})
+    )
 
 
 @router.get("/payment-methods")
 async def read_payment_methods(session: DatabaseSession) -> PaymentMethods:
     return PaymentMethods.model_validate(await get_setting(session, "payment-methods"))
+
+
+@router.get("/modalities")
+async def read_public_modalities(session: DatabaseSession) -> Modalities:
+    return Modalities.model_validate(
+        await get_setting_or_default(
+            session,
+            "modalities",
+            {"enabled": ["LOCAL", "PICKUP", "DELIVERY"], "conditions": None},
+        )
+    )
+
+
+@router.get("/areas")
+async def read_public_areas(session: DatabaseSession) -> AreasConfig:
+    return AreasConfig.model_validate(
+        await get_setting_or_default(session, "areas", {"items": DEFAULT_AREAS})
+    )
 
 
 @router.put("/settings/restaurant")
@@ -76,15 +127,66 @@ async def put_modalities(
     return body
 
 
+@router.put("/settings/areas")
+async def put_areas(
+    body: AreasConfig, actor: AdminPrincipal, session: DatabaseSession
+) -> AreasConfig:
+    cleaned: list[RestaurantArea] = []
+    seen_names: set[str] = set()
+    for idx, area in enumerate(body.items):
+        name = area.name.strip()
+        if not name:
+            raise HTTPException(422, "El nombre del ambiente no puede estar vacío.")
+        key = name.casefold()
+        if key in seen_names:
+            raise HTTPException(422, f"El ambiente '{name}' está duplicado.")
+        seen_names.add(key)
+        cleaned.append(
+            RestaurantArea(
+                id=area.id.strip() or f"area-{idx}",
+                name=name,
+                description=area.description.strip() if area.description else None,
+                is_active=area.is_active,
+                sort_order=idx,
+            )
+        )
+    if not any(item.is_active for item in cleaned):
+        raise HTTPException(422, "Mantén al menos un ambiente activo.")
+
+    previous = await get_setting_or_default(session, "areas", {"items": DEFAULT_AREAS})
+    old_by_id = {
+        str(item.get("id")): str(item.get("name"))
+        for item in previous.get("items", [])
+        if item.get("id") and item.get("name")
+    }
+    for area in cleaned:
+        old_name = old_by_id.get(area.id)
+        if old_name and old_name != area.name:
+            await session.execute(
+                update(RestaurantTableModel)
+                .where(RestaurantTableModel.area_label == old_name)
+                .values(area_label=area.name)
+            )
+
+    normalized = AreasConfig(items=cleaned)
+    await _save_setting(session, "areas", normalized)
+    return normalized
+
+
 async def _save_setting(session: DatabaseSession, section: Section, body: BaseModel) -> None:
     configuration = body.model_dump(mode="json")
     if "enabled" in configuration:
         configuration["enabled"].sort()
-    await session.execute(
-        update(RestaurantSetting)
-        .where(RestaurantSetting.section == section)
-        .values(configuration=configuration)
-    )
+    existing = await session.get(RestaurantSetting, section)
+    if existing is None:
+        session.add(RestaurantSetting(section=section, configuration=configuration))
+        await session.flush()
+    else:
+        await session.execute(
+            update(RestaurantSetting)
+            .where(RestaurantSetting.section == section)
+            .values(configuration=configuration)
+        )
 
 
 class WorkShift(Base):

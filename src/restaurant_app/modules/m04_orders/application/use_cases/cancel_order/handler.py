@@ -108,7 +108,10 @@ class CancelOrder:
             short_id = str(order_id)[:8].upper()
             for line in lines:
                 product = await self._session.scalar(
-                    select(ProductModel).where(ProductModel.id == line.product_id).with_for_update()
+                    select(ProductModel)
+                    .where(ProductModel.id == line.product_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
                 if product is not None:
                     product.stock_qty += line.quantity
@@ -117,6 +120,7 @@ class CancelOrder:
                             product_id=line.product_id,
                             kind="MANUAL",
                             quantity_delta=line.quantity,
+                            quantity_after=product.stock_qty,
                             order_item_id=None,
                             reason=f"Cancelación de pedido #{short_id}",
                             actor_user_id=actor.user_id,

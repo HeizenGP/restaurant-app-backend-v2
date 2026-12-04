@@ -5,10 +5,11 @@ from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, status
 
 from restaurant_app.core.dependencies import DatabaseSession
 from restaurant_app.core.realtime import realtime_hub
+from restaurant_app.modules.administration.settings import enabled_modalities
 from restaurant_app.modules.m01_access.public import (
     CurrentPrincipal,
     Principal,
@@ -60,6 +61,20 @@ async def _order_responses(
     return [OrderResponse.from_domain(order, actor_names=actor_names) for order in orders]
 
 
+async def _ensure_modality_enabled(session: DatabaseSession, modality: str) -> None:
+    allowed = await enabled_modalities(session)
+    if modality not in allowed:
+        labels = {
+            "LOCAL": "Atención en salón",
+            "PICKUP": "Recojo en tienda",
+            "DELIVERY": "Delivery",
+        }
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La modalidad {labels.get(modality, modality)} está temporalmente deshabilitada.",
+        )
+
+
 @router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
 async def create_app_request(
     payload: OrderCreateRequest,
@@ -67,6 +82,7 @@ async def create_app_request(
     actor: CurrentPrincipal,
     session: DatabaseSession,
 ) -> OrderResponse:
+    await _ensure_modality_enabled(session, payload.modality.value)
     order = await create_order_handler(session)(
         actor=actor,
         request_key=request_key,
@@ -96,6 +112,7 @@ async def create_manual_request(
     actor: OrderAdmin,
     session: DatabaseSession,
 ) -> OrderResponse:
+    await _ensure_modality_enabled(session, payload.modality.value)
     order = await create_order_handler(session)(
         actor=actor,
         request_key=request_key,

@@ -95,6 +95,7 @@ class SqlAlchemyStockConfirmer:
                     product_id=line.product_id,
                     kind="ORDER",
                     quantity_delta=-line.quantity,
+                    quantity_after=model.stock_qty,
                     order_item_id=line.order_item_id,
                     actor_user_id=actor_id,
                 )

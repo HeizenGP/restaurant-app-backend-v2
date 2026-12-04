@@ -153,6 +153,9 @@ def test_catalog_all_products_and_movements() -> None:
                 "product_name": "Chaufán Especial",
                 "kind": "MANUAL",
                 "quantity_delta": 10,
+                "quantity_before": 0,
+                "quantity_after": 10,
+                "actor_name": "Administrador",
                 "recorded_at": datetime.now(UTC).isoformat(),
                 "actor_user_id": str(admin.user_id),
             }
@@ -165,13 +168,34 @@ def test_catalog_all_products_and_movements() -> None:
             assert len(data) == 1
             assert data[0]["name"] == "Chaufán Especial"
 
+            recorded_from = datetime(2026, 12, 3, 5, tzinfo=UTC)
+            recorded_before = datetime(2026, 12, 4, 5, tzinfo=UTC)
             res_mov = client.get(
-                "/api/v1/catalog/stock/movements", headers={"Authorization": "Bearer fake"}
+                "/api/v1/catalog/stock/movements",
+                headers={"Authorization": "Bearer fake"},
+                params={
+                    "limit": 51,
+                    "offset": 50,
+                    "product_id": str(sample_product.id),
+                    "kind": "MANUAL",
+                    "recorded_from": recorded_from.isoformat(),
+                    "recorded_before": recorded_before.isoformat(),
+                },
             )
             assert res_mov.status_code == 200
             data_mov = res_mov.json()
             assert len(data_mov) == 1
             assert data_mov[0]["product_name"] == "Chaufán Especial"
+            assert data_mov[0]["actor_name"] == "Administrador"
+            assert (data_mov[0]["quantity_before"], data_mov[0]["quantity_after"]) == (0, 10)
+            mock_movements.assert_awaited_once_with(
+                limit=51,
+                offset=50,
+                product_id=sample_product.id,
+                kind="MANUAL",
+                recorded_from=recorded_from,
+                recorded_before=recorded_before,
+            )
 
 
 def test_payments_list_endpoint() -> None:

@@ -93,6 +93,7 @@ class StockMovementModel(Base):
     kind: Mapped[str] = mapped_column(String(12), nullable=False)
     reason: Mapped[str | None] = mapped_column(String(300))
     quantity_delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    quantity_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
     order_item_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("public.order_items.id", ondelete="RESTRICT"),
