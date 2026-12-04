@@ -1,16 +1,21 @@
 """Cashier collection endpoints — RF-M06-01, 05, 06."""
 
+import csv
+import io
+from collections.abc import AsyncIterator
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Select, case, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from restaurant_app.core.dependencies import DatabaseSession
+from restaurant_app.core.dependencies import DatabaseSession, get_db_session
 from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel
 from restaurant_app.modules.m01_access.public import CurrentPrincipal
 from restaurant_app.modules.m03_tables.adapters.outbound.models import (
@@ -179,6 +184,86 @@ async def payment_history_totals(
     ]
 
 
+def _csv_cell(value: object) -> object:
+    if isinstance(value, str) and (
+        value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@"))
+    ):
+        return "'" + value
+    return value
+
+
+async def _payment_report_csv(session: AsyncSession, statement: Select) -> AsyncIterator[str]:
+    statement = statement.order_by(
+        PaymentModel.recorded_at.desc(), PaymentModel.id.desc()
+    ).execution_options(yield_per=500)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+
+    def encode_row(values: tuple[object, ...]) -> str:
+        writer.writerow([_csv_cell(value) for value in values])
+        line = output.getvalue()
+        output.seek(0)
+        output.truncate(0)
+        return line
+
+    rows = await session.stream(statement)
+    try:
+        yield "\ufeff" + encode_row(
+            (
+                "ID",
+                "Fecha",
+                "Tipo",
+                "Método",
+                "Importe PEN",
+                "Importe neto PEN",
+                "Pedido",
+                "Mesa",
+                "Cuenta",
+                "Turno",
+                "Cajero",
+                "N.º de operación",
+                "Estado",
+            )
+        )
+        async for payment, cashier, table, void_reason, *_ in rows:
+            yield encode_row(
+                (
+                    payment.id,
+                    payment.recorded_at.isoformat(),
+                    payment.kind,
+                    payment.method_code,
+                    payment.amount,
+                    payment.amount if void_reason is None else 0,
+                    payment.order_id,
+                    table,
+                    payment.table_account_id,
+                    payment.cash_shift_id,
+                    cashier,
+                    payment.reference_code,
+                    "Anulado" if void_reason is not None else "Registrado",
+                )
+            )
+    finally:
+        await rows.close()
+
+
+@payments_router.get("/export", response_class=StreamingResponse)
+async def export_payment_history(
+    actor: Cashier,
+    session: Annotated[AsyncSession, Depends(get_db_session, scope="request")],
+    query: Annotated[PaymentHistoryQuery, Query()],
+) -> StreamingResponse:
+    statement = _payment_history(query)
+    return StreamingResponse(
+        _payment_report_csv(session, statement),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="reporte-de-cobros.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @payments_router.get("", response_model=list[PaymentRecordResponse])
 async def list_all_payments(
     actor: Cashier,
@@ -316,3 +401,20 @@ async def checkout_table_account(
         items=quantities,
     )
     return TableAccountSummaryResponse.from_domain(result)
+
+
+@table_accounts_router.get(
+    "/{table_id}/account/checkout-status", response_model=TableAccountSummaryResponse | None
+)
+async def recover_table_checkout(
+    table_id: UUID,
+    request_key: Annotated[str, Query(min_length=1, max_length=128)],
+    actor: Cashier,
+    session: DatabaseSession,
+) -> TableAccountSummaryResponse | None:
+    result = await RecordTableCheckout(SqlAlchemyTableAccountRepository(session)).recover(
+        actor=actor,
+        table_id=table_id,
+        key=request_key,
+    )
+    return TableAccountSummaryResponse.from_domain(result) if result is not None else None

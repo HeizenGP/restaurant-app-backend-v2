@@ -64,6 +64,7 @@ class SqlAlchemyOrderRepository:
                     quantity=row.quantity,
                     unit_price_snapshot=row.unit_price_snapshot,
                     id=row.id,
+                    notes=row.notes,
                 )
                 for row in rows
             ),
@@ -291,6 +292,7 @@ class SqlAlchemyOrderRepository:
                 product_name_snapshot=line.product_name_snapshot,
                 quantity=line.quantity,
                 unit_price_snapshot=line.unit_price_snapshot,
+                notes=line.notes,
             )
             for line in lines
         )

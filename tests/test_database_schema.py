@@ -124,6 +124,7 @@ EXPECTED_COLUMNS = {
         "product_name_snapshot",
         "quantity",
         "unit_price_snapshot",
+        "notes",
     },
     "public.stock_movements": {
         "id",

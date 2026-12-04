@@ -23,9 +23,15 @@ class StrictRequest(BaseModel):
 class ItemRequest(StrictRequest):
     product_id: UUID
     quantity: int = Field(gt=0, le=2_147_483_647)
+    notes: str | None = Field(default=None, max_length=240)
 
     def to_domain(self) -> RequestedItem:
-        return RequestedItem(product_id=self.product_id, quantity=self.quantity)
+        clean_notes = self.notes.strip() if self.notes else None
+        return RequestedItem(
+            product_id=self.product_id,
+            quantity=self.quantity,
+            notes=clean_notes or None,
+        )
 
 
 class OrderCreateRequest(StrictRequest):
@@ -52,6 +58,10 @@ class DecisionRequest(StrictRequest):
     table_verified: bool = False
 
 
+class ConfirmOrderRequest(StrictRequest):
+    skip_advance: bool = False
+
+
 class OrderLineResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -59,6 +69,7 @@ class OrderLineResponse(BaseModel):
     product_name_snapshot: str
     quantity: int
     unit_price_snapshot: Decimal
+    notes: str | None = None
 
     @classmethod
     def from_domain(cls, line: OrderLine) -> Self:
@@ -67,6 +78,7 @@ class OrderLineResponse(BaseModel):
             product_name_snapshot=line.product_name_snapshot,
             quantity=line.quantity,
             unit_price_snapshot=line.unit_price_snapshot,
+            notes=line.notes,
         )
 
 

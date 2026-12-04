@@ -17,6 +17,7 @@ from restaurant_app.modules.m04_orders.adapters.inbound.http.dependencies import
     create_waiter_order_handler,
 )
 from restaurant_app.modules.m04_orders.adapters.inbound.http.schemas import (
+    ConfirmOrderRequest,
     DecisionRequest,
     ManualOrderCreateRequest,
     OrderCreateRequest,
@@ -129,9 +130,13 @@ async def confirm_request(
     request_key: RequestKey,
     actor: OrderReviewer,
     session: DatabaseSession,
+    payload: ConfirmOrderRequest | None = None,
 ) -> OrderResponse:
     order = await confirm_order_handler(session)(
-        actor=actor, order_id=order_id, request_key=request_key
+        actor=actor,
+        order_id=order_id,
+        request_key=request_key,
+        skip_advance=bool(payload and payload.skip_advance),
     )
     return OrderResponse.from_domain(order)
 

@@ -1,6 +1,9 @@
 """Exercise administration and checkout against disposable PostgreSQL."""
 
+from csv import DictReader
+from datetime import datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import asyncpg
 import pytest
@@ -71,6 +74,9 @@ async def test_register_and_item_checkout_are_atomic_and_attributable(
             "items": [{"item_id": target["lines"][0]["item_id"], "quantity": 1}],
         }
         path = f"{account_path}/checkout"
+        recovery_path = f"{account_path}/checkout-status"
+        recovery_key = {"request_key": "mixed-admin-test"}
+        assert client.get(recovery_path, headers=cashier, params=recovery_key).json() is None
         key = {**cashier, "Idempotency-Key": "mixed-admin-test"}
         assert client.post(path, headers=key, json=checkout).status_code == 409
         opened = client.post(f"{prefix}/cash-shifts", headers=cashier, json={"initial_amount": 100})
@@ -85,6 +91,11 @@ async def test_register_and_item_checkout_are_atomic_and_attributable(
         partial = client.post(path, headers=key, json=checkout)
         assert partial.status_code == 200, partial.text
         assert Decimal(partial.json()["balance"]) == Decimal(20)
+        recovered = client.get(recovery_path, headers=cashier, params=recovery_key)
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json() == partial.json()
+        assert client.get(recovery_path, headers=supervisor, params=recovery_key).json() is None
+        assert client.get(recovery_path, headers=waiter, params=recovery_key).status_code == 403
         assert client.post(path, headers=key, json=checkout).json() == partial.json()
         target = next(order for order in partial.json()["orders"] if order["id"] == target_order_id)
         assert target["lines"][0]["paid_quantity"] == 1
@@ -168,6 +179,33 @@ async def test_register_and_item_checkout_are_atomic_and_attributable(
         assert void_totals.status_code == 200, void_totals.text
         assert all(Decimal(row["amount"]) == 0 for row in void_totals.json())
 
+        export_path = f"{payments_path}/export"
+        today = datetime.now(ZoneInfo("America/Lima")).date().isoformat()
+        report_filters = {
+            "cash_shift_id": shift_id,
+            "since": today,
+            "until": today,
+            "limit": 1,
+            "offset": 98,
+        }
+        report = client.get(export_path, headers=cashier, params=report_filters)
+        assert report.status_code == 200, report.text
+        assert report.headers["content-type"].startswith("text/csv")
+        export_rows = list(DictReader(report.content.decode("utf-8-sig").splitlines()))
+        assert len(export_rows) == 5
+        assert {row["Turno"] for row in export_rows} == {shift_id}
+        assert sum(Decimal(row["Importe neto PEN"]) for row in export_rows) == Decimal(30)
+        assert sum(row["Estado"] == "Anulado" for row in export_rows) == 2
+        assert client.get(export_path, headers=waiter, params=report_filters).status_code == 403
+        filtered_report = client.get(
+            export_path, headers=cashier, params=report_filters | {"method": "YAPE"}
+        )
+        assert filtered_report.status_code == 200, filtered_report.text
+        filtered_rows = list(DictReader(filtered_report.content.decode("utf-8-sig").splitlines()))
+        assert len(filtered_rows) == 2
+        assert {row["Método"] for row in filtered_rows} == {"YAPE"}
+        assert {row["N.º de operación"] for row in filtered_rows} == {"912345678"}
+
         close = client.post(
             f"{prefix}/cash-shifts/{shift_id}/close", headers=cashier, json={"counted_cash": 127}
         )
@@ -219,6 +257,9 @@ async def test_register_and_item_checkout_are_atomic_and_attributable(
             payments_path, headers=cashier, params={"cash_shift_id": new_shift_id}
         ).json()
         assert [row["id"] for row in current_rows] == [new_payment.json()["payments"][0]["id"]]
+        recovered_closed_account = client.get(recovery_path, headers=cashier, params=recovery_key)
+        assert recovered_closed_account.status_code == 200, recovered_closed_account.text
+        assert recovered_closed_account.json()["id"] == account_data["id"]
         previous_rows = client.get(
             payments_path, headers=cashier, params={"cash_shift_id": shift_id, "is_void": "false"}
         ).json()

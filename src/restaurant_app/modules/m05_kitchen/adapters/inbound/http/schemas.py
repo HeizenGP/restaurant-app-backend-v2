@@ -24,6 +24,7 @@ class KitchenLineResponse(BaseModel):
     product_id: UUID
     product_name_snapshot: str
     quantity: int
+    notes: str | None = None
 
 
 class KitchenTicketResponse(BaseModel):
@@ -57,6 +58,7 @@ class KitchenTicketResponse(BaseModel):
                     product_id=line.product_id,
                     product_name_snapshot=line.product_name_snapshot,
                     quantity=line.quantity,
+                    notes=getattr(line, "notes", None),
                 )
                 for line in view.lines
             ],

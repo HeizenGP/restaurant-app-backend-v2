@@ -33,6 +33,7 @@ class OrderStatus(StrEnum):
 class RequestedItem:
     product_id: UUID
     quantity: int
+    notes: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,7 @@ class OrderLine:
     quantity: int
     unit_price_snapshot: Decimal
     id: UUID | None = None
+    notes: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

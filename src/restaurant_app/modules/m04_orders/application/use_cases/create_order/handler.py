@@ -74,6 +74,8 @@ class CreateOrder:
             or any(item.quantity <= 0 or item.quantity > 2_147_483_647 for item in items)
         ):
             raise InvalidOrderError("Order must contain valid positive quantities")
+        if any(item.notes is not None and len(item.notes) > 240 for item in items):
+            raise InvalidOrderError("Item notes exceed maximum length")
         if len({item.product_id for item in items}) != len(items):
             raise InvalidOrderError("Duplicate products must be consolidated")
         if modality is Modality.LOCAL:
@@ -202,6 +204,7 @@ class CreateOrder:
                     product_name_snapshot=product.name,
                     quantity=item.quantity,
                     unit_price_snapshot=product.price,
+                    notes=item.notes.strip() or None if item.notes else None,
                 )
             )
         if total <= 0 or total > Decimal("9999999999.99"):

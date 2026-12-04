@@ -40,7 +40,14 @@ class ConfirmOrder:
         self._advances = advances
         self._tickets = tickets
 
-    async def __call__(self, *, actor: Principal, order_id: UUID, request_key: str) -> Order:
+    async def __call__(
+        self,
+        *,
+        actor: Principal,
+        order_id: UUID,
+        request_key: str,
+        skip_advance: bool = False,
+    ) -> Order:
         AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN)(actor)
         assert actor.user_id is not None
         if not 1 <= len(request_key) <= 128 or not request_key.strip():
@@ -103,9 +110,10 @@ class ConfirmOrder:
             ):
                 raise OrderConflictError("Local APP order needs current in-person verification")
         else:
-            advance = await self._advances.get_verified_advance(order_id)
-            if advance is None or advance.amount != required_advance_amount(order.total_amount):
-                raise OrderConflictError("The required 50% advance has not been verified")
+            if not skip_advance:
+                advance = await self._advances.get_verified_advance(order_id)
+                if advance is None or advance.amount != required_advance_amount(order.total_amount):
+                    raise OrderConflictError("The required 50% advance has not been verified")
         if not order.lines or any(line.id is None for line in order.lines):
             raise OrderConflictError("Order has no persisted lines")
         allocations = tuple(

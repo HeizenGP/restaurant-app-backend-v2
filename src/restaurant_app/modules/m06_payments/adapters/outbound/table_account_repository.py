@@ -84,6 +84,29 @@ class SqlAlchemyTableAccountRepository:
             raise PaymentConflictError("Stored table collection result is unavailable")
         return request.result_table_account_id
 
+    async def find_completed_checkout(
+        self, *, actor_id: UUID, table_id: UUID, key: str
+    ) -> UUID | None:
+        return await self._session.scalar(
+            select(TableAccountModel.id)
+            .join(
+                IdempotencyRequestModel,
+                IdempotencyRequestModel.result_table_account_id == TableAccountModel.id,
+            )
+            .join(
+                PaymentModel,
+                (PaymentModel.operation_request_id == IdempotencyRequestModel.id)
+                & (PaymentModel.table_account_id == TableAccountModel.id),
+            )
+            .where(
+                IdempotencyRequestModel.actor_user_id == actor_id,
+                IdempotencyRequestModel.operation == "RECORD_TABLE_ACCOUNT_COLLECTION",
+                IdempotencyRequestModel.request_key == key,
+                IdempotencyRequestModel.completed_at.is_not(None),
+                TableAccountModel.table_id == table_id,
+            )
+        )
+
     async def get_account_for_table(
         self, table_id: UUID, *, open_only: bool = False, lock: bool = False
     ) -> TableAccountModel | None:
