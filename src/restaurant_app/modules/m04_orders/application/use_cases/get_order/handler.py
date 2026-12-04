@@ -1,5 +1,6 @@
 """Read a request for its owner or authorized staff without exposing other users."""
 
+from datetime import datetime
 from uuid import UUID
 
 from restaurant_app.modules.m01_access.public import Principal, RoleCode
@@ -33,11 +34,23 @@ class ListOrders:
     def __init__(self, orders: OrderRepository) -> None:
         self._orders = orders
 
-    async def __call__(self, *, actor: Principal) -> list[Order]:
+    async def __call__(
+        self,
+        *,
+        actor: Principal,
+        limit: int = 100,
+        offset: int = 0,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> list[Order]:
         orders = await self._orders.list_orders(
             customer_user_id=actor.user_id,
             guest_session_id=actor.session_id if actor.user_id is None else None,
             staff_local=actor.has_any_role(RoleCode.WAITER),
             staff_all=actor.has_any_role(RoleCode.ADMIN, RoleCode.CASHIER),
+            limit=limit,
+            offset=offset,
+            since=since,
+            until=until,
         )
         return [order for order in orders if can_read(actor, order)]

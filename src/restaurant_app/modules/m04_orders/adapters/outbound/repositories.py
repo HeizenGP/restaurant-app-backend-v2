@@ -323,6 +323,10 @@ class SqlAlchemyOrderRepository:
         guest_session_id: UUID | None,
         staff_local: bool,
         staff_all: bool,
+        limit: int = 100,
+        offset: int = 0,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> list[Order]:
         statement = select(OrderModel)
         if not staff_all:
@@ -336,8 +340,14 @@ class SqlAlchemyOrderRepository:
             if not predicates:
                 return []
             statement = statement.where(or_(*predicates))
+        if since is not None:
+            statement = statement.where(OrderModel.created_at >= since)
+        if until is not None:
+            statement = statement.where(OrderModel.created_at < until)
         models = (
-            await self._session.scalars(statement.order_by(OrderModel.created_at.desc()))
+            await self._session.scalars(
+                statement.order_by(OrderModel.created_at.desc()).limit(limit).offset(offset)
+            )
         ).all()
         return [await self._order(model) for model in models]
 

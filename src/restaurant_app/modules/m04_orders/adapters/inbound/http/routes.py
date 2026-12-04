@@ -1,9 +1,11 @@
 """M04 registration, review, confirmation and ownership reads."""
 
+from datetime import date, datetime, time, timedelta
 from typing import Annotated
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, status
+from fastapi import APIRouter, Header, Query, status
 
 from restaurant_app.core.dependencies import DatabaseSession
 from restaurant_app.modules.m01_access.public import CurrentPrincipal
@@ -95,8 +97,28 @@ async def create_waiter_order(
 
 
 @router.get("", response_model=list[OrderResponse])
-async def list_requests(actor: CurrentPrincipal, session: DatabaseSession) -> list[OrderResponse]:
-    orders = await ListOrders(SqlAlchemyOrderRepository(session))(actor=actor)
+async def list_requests(
+    actor: CurrentPrincipal,
+    session: DatabaseSession,
+    limit: Annotated[int, Query(ge=1, le=300)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    since: date | None = None,
+    until: date | None = None,
+) -> list[OrderResponse]:
+    lima = ZoneInfo("America/Lima")
+    since_dt = datetime.combine(since, time.min, lima) if since is not None else None
+    until_dt = (
+        datetime.combine(until + timedelta(days=1), time.min, lima)
+        if until is not None and until < date.max
+        else None
+    )
+    orders = await ListOrders(SqlAlchemyOrderRepository(session))(
+        actor=actor,
+        limit=limit,
+        offset=offset,
+        since=since_dt,
+        until=until_dt,
+    )
     return [OrderResponse.from_domain(order) for order in orders]
 
 

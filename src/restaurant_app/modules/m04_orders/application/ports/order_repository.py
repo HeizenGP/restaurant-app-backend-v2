@@ -99,6 +99,10 @@ class OrderRepository(Protocol):
         guest_session_id: UUID | None,
         staff_local: bool,
         staff_all: bool,
+        limit: int = 100,
+        offset: int = 0,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> list[Order]: ...
 
     async def decide_order(
