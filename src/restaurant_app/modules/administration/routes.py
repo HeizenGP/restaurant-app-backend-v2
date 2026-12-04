@@ -1,10 +1,12 @@
 """Administrative configuration and labor schedules."""
 
+import base64
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import AwareDatetime, BaseModel, Field, HttpUrl
 from sqlalchemy import ForeignKey, select, text, update
 from sqlalchemy.dialects.postgresql import TIMESTAMP
@@ -101,6 +103,47 @@ async def read_public_areas(session: DatabaseSession) -> AreasConfig:
     return AreasConfig.model_validate(
         await get_setting_or_default(session, "areas", {"items": DEFAULT_AREAS})
     )
+
+
+class LogoUploadRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=160)
+    content_type: str = Field(min_length=1, max_length=64)
+    data_base64: str = Field(min_length=1)
+
+
+class LogoUploadResponse(BaseModel):
+    logo_url: str
+
+
+@router.post("/settings/restaurant/logo", response_model=LogoUploadResponse)
+async def upload_restaurant_logo(
+    body: LogoUploadRequest,
+    request: Request,
+    actor: AdminPrincipal,
+) -> LogoUploadResponse:
+    allowed = {
+        "image/png": "png",
+        "image/jpeg": "jpg",
+        "image/jpg": "jpg",
+        "image/webp": "webp",
+        "image/gif": "gif",
+    }
+    ext = allowed.get(body.content_type.strip().lower())
+    if ext is None:
+        raise HTTPException(422, "Formato no soportado. Usa PNG, JPG, WEBP o GIF.")
+    try:
+        raw = base64.b64decode(body.data_base64, validate=True)
+    except Exception as exc:
+        raise HTTPException(422, "La imagen enviada no es válida.") from exc
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(413, "El logotipo debe pesar menos de 5 MB.")
+
+    branding_dir = Path("uploads") / "branding"
+    branding_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"logo_{uuid4().hex[:12]}.{ext}"
+    (branding_dir / filename).write_bytes(raw)
+    base_url = str(request.base_url).rstrip("/")
+    return LogoUploadResponse(logo_url=f"{base_url}/uploads/branding/{filename}")
 
 
 @router.put("/settings/restaurant")
