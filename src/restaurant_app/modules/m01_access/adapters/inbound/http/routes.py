@@ -120,6 +120,18 @@ async def login_user(
     return AuthenticationResponse.from_result(result)
 
 
+@auth_router.get(
+    "/google/config",
+    summary="Return public Google OAuth Web Client ID for client apps",
+)
+async def get_google_auth_config(settings: AppSettings) -> dict[str, object]:
+    client_id = (settings.google_oauth_client_id or "").strip()
+    return {
+        "enabled": bool(client_id),
+        "client_id": client_id,
+    }
+
+
 @auth_router.post(
     "/google",
     response_model=AuthenticationResponse,
