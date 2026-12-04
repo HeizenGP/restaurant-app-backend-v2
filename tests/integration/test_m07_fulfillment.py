@@ -64,6 +64,54 @@ def ready_ticket(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("served", [False, True], ids=["unserved", "served"])
+async def test_cancel_restocks_only_unserved_table_orders(
+    database: asyncpg.Connection, served: bool
+) -> None:
+    product_id = await product(database, stock=5)
+    table_id = await table(database)
+    _, waiter_email = await actor(database, "WAITER")
+    _, kitchen_email = await actor(database, "KITCHEN")
+
+    with api_client() as client:
+        waiter = bearer(client, waiter_email)
+        kitchen = bearer(client, kitchen_email)
+        order_id = waiter_order(client, waiter, table_id, product_id)
+        ready_ticket(client, kitchen, order_id)
+        path = f"/api/v1/orders/{order_id}"
+        if served:
+            result = client.post(
+                f"{path}/serve", headers={**waiter, "Idempotency-Key": "serve-before-cancel"}
+            )
+            assert result.status_code == 200, result.text
+
+        for _ in range(2):
+            cancelled = client.post(f"{path}/cancel", headers=waiter)
+            if served:
+                assert cancelled.status_code == 409, cancelled.text
+                assert (
+                    cancelled.json()["detail"]
+                    == "No se puede cancelar un pedido que ya fue servido."
+                )
+            else:
+                assert cancelled.status_code == 200, cancelled.text
+                assert cancelled.json()["status"] == "CANCELLED"
+
+    stored_status = await database.fetchval(
+        "SELECT status FROM public.orders WHERE id=$1", order_id
+    )
+    assert stored_status == ("CONFIRMED" if served else "CANCELLED")
+    stock = await database.fetchval("SELECT stock_qty FROM public.products WHERE id=$1", product_id)
+    assert stock == (4 if served else 5)
+    movements = await database.fetch(
+        "SELECT kind, quantity_delta FROM public.stock_movements WHERE product_id=$1",
+        product_id,
+    )
+    expected = [("ORDER", -1)] if served else [("MANUAL", 1), ("ORDER", -1)]
+    assert sorted((row["kind"], row["quantity_delta"]) for row in movements) == expected
+
+
+@pytest.mark.asyncio
 async def test_local_service_closure_tracking_and_audit(database: asyncpg.Connection) -> None:
     product_id = await product(database, price="20.00")
     table_id = await table(database)

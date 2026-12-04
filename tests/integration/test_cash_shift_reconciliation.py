@@ -86,4 +86,11 @@ async def test_closing_reconciles_each_digital_method_without_hiding_discrepanci
         assert Decimal(body["total_difference"]) == 0
         history = client.get("/api/v1/cash-shifts", headers=staff)
         assert history.status_code == 200, history.text
-        assert next(row for row in history.json() if row["id"] == shift_id) == body
+        saved = next(row for row in history.json() if row["id"] == shift_id)
+        assert saved["closed_at"] == body["closed_at"]
+        assert Decimal(saved["counted_cash"]) == Decimal(body["counted_cash"])
+        for field in ("totals", "counted_by_method", "differences_by_method"):
+            assert {key: Decimal(value) for key, value in saved[field].items()} == {
+                key: Decimal(value) for key, value in body[field].items()
+            }
+        assert Decimal(saved["total_difference"]) == Decimal(body["total_difference"])

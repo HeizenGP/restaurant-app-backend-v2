@@ -22,6 +22,7 @@ from restaurant_app.modules.m04_orders.domain.entities import Modality, Order, O
 from restaurant_app.modules.m04_orders.domain.errors import OrderConflictError, OrderNotFoundError
 from restaurant_app.modules.m06_payments.adapters.outbound.models import PaymentModel
 from restaurant_app.modules.m06_payments.adapters.outbound.valid_payments import active_payment
+from restaurant_app.modules.m07_fulfillment.public import SqlAlchemyHandoverReader
 
 
 class CancelOrder:
@@ -80,6 +81,11 @@ class CancelOrder:
             raise OrderConflictError(
                 "No se puede cancelar un pedido que ya tiene cobros registrados"
             )
+
+        if model.modality == Modality.LOCAL.value and await SqlAlchemyHandoverReader(
+            self._session
+        ).has_handover(order_id, kind="SERVED"):
+            raise OrderConflictError("No se puede cancelar un pedido que ya fue servido.")
 
         from restaurant_app.modules.m05_kitchen.adapters.outbound.item_service import (
             SqlAlchemyItemService,
