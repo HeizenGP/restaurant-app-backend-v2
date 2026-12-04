@@ -7,6 +7,7 @@ from fastapi import APIRouter, Header
 from sqlalchemy import select
 
 from restaurant_app.core.dependencies import DatabaseSession
+from restaurant_app.core.realtime import realtime_hub
 from restaurant_app.modules.m01_access.public import CurrentPrincipal
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderModel
 from restaurant_app.modules.m06_payments.adapters.inbound.http.dependencies import (
@@ -50,6 +51,12 @@ async def verify_order_advance(
     summary = await verify_advance_handler(session)(
         actor=actor, order_id=order_id, request_key=request_key
     )
+    await realtime_hub.notify_order_event_from_db(
+        session,
+        "payment.updated",
+        order_id=order_id,
+        extra={"kind": "ADVANCE"},
+    )
     return AdvanceSummaryResponse.from_domain(summary)
 
 
@@ -90,5 +97,11 @@ async def settle_advance_to_cash(
         order.version += 1
 
     await session.flush()
+    await realtime_hub.notify_order_event_from_db(
+        session,
+        "payment.updated",
+        order_id=order_id,
+        extra={"kind": "ADVANCE_SETTLED"},
+    )
     summary = await get_advance_handler(session)(actor=actor, order_id=order_id)
     return AdvanceSummaryResponse.from_domain(summary)

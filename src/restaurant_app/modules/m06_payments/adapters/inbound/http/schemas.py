@@ -147,6 +147,7 @@ class TableAccountOrderResponse(BaseModel):
     status: str
     kitchen_status: str | None = None
     fulfillment_kind: str | None = None
+    pending_item_delivery: bool = False
     preferred_payment_method: str | None = None
     total_amount: Decimal
     paid_amount: Decimal
@@ -211,6 +212,7 @@ class TableAccountSummaryResponse(BaseModel):
                     status=order.status,
                     kitchen_status=order.kitchen_status,
                     fulfillment_kind=order.fulfillment_kind,
+                    pending_item_delivery=order.pending_item_delivery,
                     preferred_payment_method=order.preferred_payment_method,
                     total_amount=order.total_amount,
                     paid_amount=order.paid_amount,

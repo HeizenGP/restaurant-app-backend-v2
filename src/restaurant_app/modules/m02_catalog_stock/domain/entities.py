@@ -24,3 +24,4 @@ class Product:
     image_url: str | None = None
     description: str | None = None
     minimum_stock: int = 10
+    requires_kitchen: bool = True

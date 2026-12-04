@@ -14,6 +14,7 @@ from restaurant_app.modules.m03_tables.adapters.outbound.models import (
     TableAccountModel,
 )
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItemModel, OrderModel
+from restaurant_app.modules.m05_kitchen.adapters.outbound.item_service import tracked_order_ids
 from restaurant_app.modules.m05_kitchen.adapters.outbound.models import KitchenTicketModel
 from restaurant_app.modules.m06_payments.adapters.outbound.cash_shifts import require_open_shift
 from restaurant_app.modules.m06_payments.adapters.outbound.models import (
@@ -194,7 +195,8 @@ class SqlAlchemyTableAccountRepository:
                 )
             ).all()
         )
-        chargeable_ids = ready_order_ids | served_order_ids
+        tracked = await tracked_order_ids(self._session, order_ids)
+        chargeable_ids = (ready_order_ids - tracked) | served_order_ids
         ready = tuple(
             order.id
             for order in orders
@@ -396,6 +398,7 @@ class SqlAlchemyTableAccountRepository:
 
         kitchen_by_order: dict[UUID, str] = {}
         fulfillment_by_order: dict[UUID, str] = {}
+        tracked = await tracked_order_ids(self._session, [order.id for order in orders])
         if order_ids:
             k_rows = (
                 await self._session.execute(
@@ -424,6 +427,9 @@ class SqlAlchemyTableAccountRepository:
                 lines=tuple(lines_by_order[order.id]),
                 kitchen_status=kitchen_by_order.get(order.id),
                 fulfillment_kind=fulfillment_by_order.get(order.id),
+                pending_item_delivery=(
+                    order.id in tracked and fulfillment_by_order.get(order.id) != "SERVED"
+                ),
                 preferred_payment_method=order.preferred_payment_method,
             )
             for order in orders

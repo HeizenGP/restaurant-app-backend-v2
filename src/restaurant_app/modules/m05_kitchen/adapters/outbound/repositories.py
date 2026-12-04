@@ -61,6 +61,26 @@ class SqlAlchemyKitchenRepository:
         await self._session.refresh(model)
         return self._ticket(model)
 
+    async def has_item_preparation(self, order_id: UUID) -> bool:
+        from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItemModel
+        from restaurant_app.modules.m05_kitchen.adapters.outbound.models import (
+            ItemServiceEventModel,
+        )
+
+        return bool(
+            await self._session.scalar(
+                select(
+                    select(ItemServiceEventModel.item_id)
+                    .join(OrderItemModel, OrderItemModel.id == ItemServiceEventModel.item_id)
+                    .where(
+                        OrderItemModel.order_id == order_id,
+                        ItemServiceEventModel.stage == "STARTED",
+                    )
+                    .exists()
+                )
+            )
+        )
+
     async def mark_ready(self, ticket_id: UUID, *, actor_id: UUID) -> KitchenTicket:
         model = await self._session.get(KitchenTicketModel, ticket_id)
         assert model is not None

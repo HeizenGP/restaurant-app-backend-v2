@@ -16,6 +16,7 @@ from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from restaurant_app.core.dependencies import DatabaseSession, get_db_session
+from restaurant_app.core.realtime import realtime_hub
 from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel
 from restaurant_app.modules.m01_access.public import CurrentPrincipal
 from restaurant_app.modules.m03_tables.adapters.outbound.models import (
@@ -333,6 +334,12 @@ async def record_payment(
         method_code=body.method_code,
         reference_code=body.reference_code,
         request_key=request_key,
+    )
+    await realtime_hub.notify_order_event_from_db(
+        session,
+        "payment.updated",
+        order_id=order_id,
+        extra={"kind": "COLLECTION"},
     )
     return PaymentSummaryResponse.from_domain(summary)
 

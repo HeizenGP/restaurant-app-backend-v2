@@ -262,12 +262,12 @@ async def test_waiter_direct_order_occupies_and_rolls_back_on_stock_failure(
     first_table = await table(database)
     second_table = await table(database)
     waiter_id, waiter_email = await actor(database, "WAITER")
-    _, admin_email = await actor(database, "ADMIN")
+    _, cashier_email = await actor(database, "CASHIER")
     _, kitchen_email = await actor(database, "KITCHEN")
     path = "/api/v1/orders/waiter"
     with api_client() as client:
         waiter = bearer(client, waiter_email)
-        admin = bearer(client, admin_email)
+        cashier = bearer(client, cashier_email)
         kitchen = bearer(client, kitchen_email)
         payload = {
             "table_id": str(first_table),
@@ -275,7 +275,7 @@ async def test_waiter_direct_order_occupies_and_rolls_back_on_stock_failure(
         }
         assert (
             client.post(
-                path, json=payload, headers={**admin, "Idempotency-Key": "admin"}
+                path, json=payload, headers={**cashier, "Idempotency-Key": "cashier"}
             ).status_code
             == 403
         )
@@ -334,6 +334,82 @@ async def test_waiter_direct_order_occupies_and_rolls_back_on_stock_failure(
         )
         == waiter_id
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["ADMIN", "WAITER", "SUPER_ADMIN"])
+async def test_staff_table_orders_across_multiple_tables_keep_actor(
+    database: asyncpg.Connection, role: str
+) -> None:
+    product_id = await product(database, stock=6)
+    tables = [await table(database) for _ in range(3)]
+    user_id, email = await actor(database, role)
+    customer_id, customer_email = await actor(database, "CUSTOMER")
+    items = [{"product_id": str(product_id), "quantity": 1}]
+    with api_client() as client:
+        staff = bearer(client, email)
+        customer = bearer(client, customer_email)
+        forbidden = client.post(
+            "/api/v1/orders/waiter",
+            json={"table_id": str(tables[0]), "items": items},
+            headers={**customer, "Idempotency-Key": "no-staff-access"},
+        )
+        assert forbidden.status_code == 403, forbidden.text
+
+        order_ids = []
+        for table_id in tables[:2]:
+            created = client.post(
+                "/api/v1/orders/waiter",
+                json={"table_id": str(table_id), "items": items},
+                headers={**staff, "Idempotency-Key": str(table_id)},
+            )
+            assert created.status_code == 201, created.text
+            order = created.json()
+            order_ids.append(UUID(order["id"]))
+            assert order["status"] == "CONFIRMED"
+            assert order["table_id"] == str(table_id)
+            expected_actor = {"user_id": str(user_id), "display_name": role}
+            assert order["registered_by"] == expected_actor
+            assert order["decided_by"] == expected_actor
+            assert order["confirmed_by"] == expected_actor
+            assert order["confirmed_at"] is not None
+            detail = client.get(f"/api/v1/orders/{order['id']}", headers=staff)
+            assert detail.status_code == 200, detail.text
+            assert detail.json()["registered_by"] == expected_actor
+
+        listed = client.get("/api/v1/orders", headers=staff)
+        assert listed.status_code == 200, listed.text
+        assert {item["registered_by"]["user_id"] for item in listed.json()} == {str(user_id)}
+
+        customer_order = client.post(
+            "/api/v1/orders",
+            json={"modality": "LOCAL", "table_id": str(tables[2]), "items": items},
+            headers={**customer, "Idempotency-Key": "customer-table"},
+        )
+        assert customer_order.status_code == 201, customer_order.text
+        customer_order_id = customer_order.json()["id"]
+        detail = client.get(f"/api/v1/orders/{customer_order_id}", headers=customer)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["registered_by"] is None
+        staff_detail = client.get(f"/api/v1/orders/{customer_order_id}", headers=staff)
+        assert staff_detail.status_code == 200, staff_detail.text
+        assert staff_detail.json()["registered_by"]["user_id"] == str(customer_id)
+        conflict = client.post(
+            "/api/v1/orders",
+            json={"modality": "LOCAL", "table_id": str(tables[1]), "items": items},
+            headers={**customer, "Idempotency-Key": "second-customer-table"},
+        )
+        assert conflict.status_code == 409, conflict.text
+        assert "Ya tienes una mesa asignada" in conflict.json()["detail"]
+
+    rows = await database.fetch(
+        "SELECT table_id, table_account_id, created_by_user_id FROM public.orders "
+        "WHERE id = ANY($1::uuid[])",
+        order_ids,
+    )
+    assert {row["table_id"] for row in rows} == set(tables[:2])
+    assert len({row["table_account_id"] for row in rows if row["table_account_id"]}) == 2
+    assert {row["created_by_user_id"] for row in rows} == {user_id}
 
 
 @pytest.mark.asyncio
@@ -465,6 +541,7 @@ async def test_rejected_and_unavailable_orders_never_reach_kitchen(
     first_table = await table(database)
     second_table = await table(database)
     _, customer_email = await actor(database, "CUSTOMER")
+    _, second_customer_email = await actor(database, "CUSTOMER")
     _, waiter_email = await actor(database, "WAITER")
     with api_client() as client:
         customer = bearer(client, customer_email)
@@ -492,7 +569,7 @@ async def test_rejected_and_unavailable_orders_never_reach_kitchen(
         pending = client.post(
             "/api/v1/orders",
             json=app_order_payload("LOCAL", product_id, quantity=2, table_id=second_table),
-            headers={**customer, "Idempotency-Key": "stock-order"},
+            headers={**bearer(client, second_customer_email), "Idempotency-Key": "stock-order"},
         )
         assert pending.status_code == 201
         pending_id = UUID(pending.json()["id"])
@@ -794,17 +871,17 @@ async def test_two_orders_competing_for_last_unit_never_oversell(
 ) -> None:
     product_id = await product(database, stock=1)
     table_ids = [await table(database), await table(database)]
-    _, customer_email = await actor(database, "CUSTOMER")
+    customer_emails = [(await actor(database, "CUSTOMER"))[1] for _ in table_ids]
     _, waiter_email = await actor(database, "WAITER")
     order_ids: list[UUID] = []
     with api_client() as client:
-        customer = bearer(client, customer_email)
         waiter = bearer(client, waiter_email)
-        for index, table_id in enumerate(table_ids):
+        for table_id, customer_email in zip(table_ids, customer_emails, strict=True):
+            customer = bearer(client, customer_email)
             created = client.post(
                 "/api/v1/orders",
                 json=app_order_payload("LOCAL", product_id, table_id=table_id),
-                headers={**customer, "Idempotency-Key": f"racing-order-{index}"},
+                headers={**customer, "Idempotency-Key": f"racing-order-{table_id}"},
             )
             assert created.status_code == 201, created.text
             order_id = UUID(created.json()["id"])

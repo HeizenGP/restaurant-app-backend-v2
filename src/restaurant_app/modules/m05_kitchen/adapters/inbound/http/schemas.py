@@ -4,8 +4,9 @@ from datetime import datetime
 from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from restaurant_app.modules.m05_kitchen.adapters.outbound.item_service import ItemProgress, Stage
 from restaurant_app.modules.m05_kitchen.application.use_cases.manage_tickets import (
     KitchenTicketView,
 )
@@ -18,6 +19,19 @@ class ReadyRequest(BaseModel):
     all_items_prepared: bool
 
 
+class AdvanceItemRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    quantity: int = Field(gt=0, le=2_147_483_647)
+    stage: Stage
+
+
+class DeliverItemRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    quantity: int = Field(gt=0, le=2_147_483_647)
+
+
 class KitchenLineResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -25,6 +39,10 @@ class KitchenLineResponse(BaseModel):
     product_name_snapshot: str
     quantity: int
     notes: str | None = None
+    item_id: UUID | None = None
+    started: int = 0
+    ready: int = 0
+    delivered: int = 0
 
 
 class KitchenTicketResponse(BaseModel):
@@ -36,6 +54,7 @@ class KitchenTicketResponse(BaseModel):
     status: KitchenStatus
     table_id: UUID | None = None
     table_code: str | None = None
+    registered_by_name: str | None = None
     lines: list[KitchenLineResponse]
     created_at: datetime
     started_at: datetime | None
@@ -44,7 +63,7 @@ class KitchenTicketResponse(BaseModel):
     ready_by_user_id: UUID | None
 
     @classmethod
-    def from_view(cls, view: KitchenTicketView) -> Self:
+    def from_view(cls, view: KitchenTicketView, progress: dict[UUID, ItemProgress]) -> Self:
         ticket = view.ticket
         return cls(
             id=ticket.id,
@@ -53,14 +72,25 @@ class KitchenTicketResponse(BaseModel):
             status=ticket.status,
             table_id=view.table_id,
             table_code=view.table_code,
+            registered_by_name=view.registered_by_name,
             lines=[
                 KitchenLineResponse(
                     product_id=line.product_id,
                     product_name_snapshot=line.product_name_snapshot,
                     quantity=line.quantity,
-                    notes=getattr(line, "notes", None),
+                    notes=line.notes,
+                    item_id=line.item_id,
+                    started=line.quantity
+                    if ticket.status is KitchenStatus.READY
+                    else counts.started,
+                    ready=line.quantity if ticket.status is KitchenStatus.READY else counts.ready,
+                    delivered=counts.delivered,
                 )
                 for line in view.lines
+                if line.requires_kitchen
+                for counts in [
+                    progress.get(line.item_id, ItemProgress()) if line.item_id else ItemProgress()
+                ]
             ],
             created_at=ticket.created_at,
             started_at=ticket.started_at,

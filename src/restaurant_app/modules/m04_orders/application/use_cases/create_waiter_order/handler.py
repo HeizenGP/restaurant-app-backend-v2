@@ -28,7 +28,7 @@ class CreateWaiterOrder:
         table_id: UUID,
         items: tuple[RequestedItem, ...],
     ) -> Order:
-        AuthorizeRoles(RoleCode.WAITER)(actor)
+        AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN)(actor)
         order = await self._create(
             actor=actor,
             request_key=request_key,

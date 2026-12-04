@@ -75,6 +75,8 @@ class RecordFulfillment:
         progress = await self._kitchen.get_progress(order_id)
         if progress is None or progress.status != "READY":
             raise FulfillmentConflictError("Kitchen ticket must be READY before fulfillment")
+        if self._kind is FulfillmentKind.SERVED and progress.needs_item_delivery:
+            raise FulfillmentConflictError("Hay productos pendientes de entregar.")
         if self._kind is FulfillmentKind.DELIVERED and self._payments is not None:
             balance = await self._payments.get_balance(order_id, total_amount=order.total_amount)
             if balance != Decimal("0.00"):

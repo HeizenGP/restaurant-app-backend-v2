@@ -28,6 +28,7 @@ class CatalogRepository(Protocol):
         price: Decimal,
         image_url: str | None = None,
         description: str | None = None,
+        requires_kitchen: bool | None = None,
     ) -> Product: ...
 
     async def update_product(
@@ -39,6 +40,7 @@ class CatalogRepository(Protocol):
         price: Decimal | None = None,
         image_url: str | None = None,
         description: str | None = None,
+        requires_kitchen: bool | None = None,
     ) -> Product: ...
 
     async def set_stock(self, product_id: UUID, *, quantity: int, actor_id: UUID, reason: str | None = None, minimum_stock: int | None = None, expected_quantity: int | None = None) -> Product: ...

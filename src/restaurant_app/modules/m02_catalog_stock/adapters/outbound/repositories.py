@@ -44,6 +44,7 @@ class SqlAlchemyCatalogRepository:
             stock_qty=model.stock_qty,
             minimum_stock=model.minimum_stock,
             is_available=model.is_available,
+            requires_kitchen=model.requires_kitchen,
             image_url=model.image_url,
             description=model.description,
         )
@@ -168,6 +169,7 @@ class SqlAlchemyCatalogRepository:
         price: Decimal,
         image_url: str | None = None,
         description: str | None = None,
+        requires_kitchen: bool | None = None,
     ) -> Product:
         model = ProductModel(
             category_id=category_id,
@@ -175,6 +177,7 @@ class SqlAlchemyCatalogRepository:
             price=price,
             image_url=image_url,
             description=description,
+            requires_kitchen=requires_kitchen if requires_kitchen is not None else True,
         )
         self._session.add(model)
         await self._session.flush()
@@ -190,6 +193,7 @@ class SqlAlchemyCatalogRepository:
         price: Decimal | None = None,
         image_url: str | None = None,
         description: str | None = None,
+        requires_kitchen: bool | None = None,
     ) -> Product:
         model = await self._session.get(ProductModel, product_id)
         if model is None:
@@ -204,6 +208,8 @@ class SqlAlchemyCatalogRepository:
             model.image_url = image_url
         if description is not None:
             model.description = description
+        if requires_kitchen is not None:
+            model.requires_kitchen = requires_kitchen
         await self._session.flush()
         return self._product(model)
 

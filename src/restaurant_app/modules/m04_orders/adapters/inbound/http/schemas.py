@@ -82,6 +82,11 @@ class OrderLineResponse(BaseModel):
         )
 
 
+class OrderActorResponse(BaseModel):
+    user_id: UUID
+    display_name: str | None
+
+
 class OrderResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -101,9 +106,18 @@ class OrderResponse(BaseModel):
     created_at: datetime
     decided_at: datetime | None
     table_verified_at: datetime | None
+    registered_by: OrderActorResponse | None = None
+    decided_by: OrderActorResponse | None = None
+    confirmed_by: OrderActorResponse | None = None
+    confirmed_at: datetime | None = None
 
     @classmethod
-    def from_domain(cls, order: Order) -> Self:
+    def from_domain(cls, order: Order, *, actor_names: dict[UUID, str] | None = None) -> Self:
+        def actor_response(user_id: UUID | None) -> OrderActorResponse | None:
+            if user_id is None or actor_names is None:
+                return None
+            return OrderActorResponse(user_id=user_id, display_name=actor_names.get(user_id))
+
         return cls(
             id=order.id,
             modality=order.modality,
@@ -121,4 +135,8 @@ class OrderResponse(BaseModel):
             created_at=order.created_at,
             decided_at=order.decided_at,
             table_verified_at=order.table_verified_at,
+            registered_by=actor_response(order.registered_by_user_id),
+            decided_by=actor_response(order.decided_by_user_id),
+            confirmed_by=actor_response(order.confirmed_by_user_id),
+            confirmed_at=order.confirmed_at if actor_names is not None else None,
         )

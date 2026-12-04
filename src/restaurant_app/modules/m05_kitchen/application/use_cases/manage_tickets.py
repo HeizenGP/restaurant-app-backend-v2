@@ -25,6 +25,7 @@ class KitchenTicketView:
     lines: tuple[KitchenOrderLine, ...]
     table_id: UUID | None = None
     table_code: str | None = None
+    registered_by_name: str | None = None
 
 
 class ManageKitchenTickets:
@@ -46,9 +47,11 @@ class ManageKitchenTickets:
                 orders[ticket.order_id].lines,
                 table_id=orders[ticket.order_id].table_id,
                 table_code=orders[ticket.order_id].table_code,
+                registered_by_name=orders[ticket.order_id].registered_by_name,
             )
             for ticket in tickets
             if ticket.order_id in orders
+            and any(line.requires_kitchen for line in orders[ticket.order_id].lines)
             and (modality is None or orders[ticket.order_id].modality == modality)
         ]
 
@@ -86,13 +89,15 @@ class ManageKitchenTickets:
         if not all_items_prepared:
             raise KitchenTransitionConflict("Every product must be declared prepared")
         if ticket.status is KitchenStatus.PREPARING:
+            if await self._tickets.has_item_preparation(ticket.order_id):
+                raise KitchenTransitionConflict("Completa los checks de cada producto.")
             ticket = await self._tickets.mark_ready(ticket_id, actor_id=actor.user_id)
         return await self._visible(ticket)
 
     async def _visible(self, ticket: KitchenTicket) -> KitchenTicketView:
         orders = await self._orders.get_confirmed_orders([ticket.order_id])
         order = orders.get(ticket.order_id)
-        if order is None or not order.lines:
+        if order is None or not any(line.requires_kitchen for line in order.lines):
             raise KitchenTicketNotFound
         return KitchenTicketView(
             ticket,
@@ -100,4 +105,5 @@ class ManageKitchenTickets:
             order.lines,
             table_id=order.table_id,
             table_code=order.table_code,
+            registered_by_name=order.registered_by_name,
         )

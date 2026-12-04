@@ -35,9 +35,7 @@ class CancelOrder:
         AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN)(actor)
         assert actor.user_id is not None
 
-        candidate = await self._session.scalar(
-            select(OrderModel).where(OrderModel.id == order_id)
-        )
+        candidate = await self._session.scalar(select(OrderModel).where(OrderModel.id == order_id))
         if candidate is None:
             raise OrderNotFoundError
 
@@ -83,6 +81,13 @@ class CancelOrder:
                 "No se puede cancelar un pedido que ya tiene cobros registrados"
             )
 
+        from restaurant_app.modules.m05_kitchen.adapters.outbound.item_service import (
+            SqlAlchemyItemService,
+        )
+
+        if await SqlAlchemyItemService(self._session).has_any_delivery(order_id):
+            raise OrderConflictError("No se puede cancelar un pedido con productos ya entregados.")
+
         was_confirmed = model.status == OrderStatus.CONFIRMED.value
         if was_confirmed:
             lines = list(
@@ -97,9 +102,7 @@ class CancelOrder:
             short_id = str(order_id)[:8].upper()
             for line in lines:
                 product = await self._session.scalar(
-                    select(ProductModel)
-                    .where(ProductModel.id == line.product_id)
-                    .with_for_update()
+                    select(ProductModel).where(ProductModel.id == line.product_id).with_for_update()
                 )
                 if product is not None:
                     product.stock_qty += line.quantity

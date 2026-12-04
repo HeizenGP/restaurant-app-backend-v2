@@ -134,6 +134,7 @@ async def create_product(
         price=payload.price,
         image_url=payload.image_url,
         description=payload.description,
+        requires_kitchen=payload.requires_kitchen,
     )
     return ProductResponse.from_domain(product)
 
@@ -150,6 +151,7 @@ async def update_product(
         price=payload.price,
         image_url=payload.image_url,
         description=payload.description,
+        requires_kitchen=payload.requires_kitchen,
     )
     return ProductResponse.from_domain(product)
 

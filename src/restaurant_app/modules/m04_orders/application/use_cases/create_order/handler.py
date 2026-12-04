@@ -61,7 +61,7 @@ class CreateOrder:
             if actor.kind.value == "USER":
                 AuthorizeRoles(RoleCode.CUSTOMER)(actor)
         elif channel is Channel.WAITER:
-            AuthorizeRoles(RoleCode.WAITER)(actor)
+            AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN)(actor)
         else:
             self._authorize_admin(actor)
             if channel not in {Channel.PHONE, Channel.WHATSAPP}:
@@ -204,6 +204,7 @@ class CreateOrder:
                     product_name_snapshot=product.name,
                     quantity=item.quantity,
                     unit_price_snapshot=product.price,
+                    requires_kitchen=product.requires_kitchen,
                     notes=item.notes.strip() or None if item.notes else None,
                 )
             )

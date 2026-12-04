@@ -65,12 +65,15 @@ class SqlAlchemyOrderRepository:
                     unit_price_snapshot=row.unit_price_snapshot,
                     id=row.id,
                     notes=row.notes,
+                    requires_kitchen=row.requires_kitchen,
                 )
                 for row in rows
             ),
             created_at=model.created_at,
             decided_by_user_id=model.decided_by_user_id,
             decided_at=model.decided_at,
+            confirmed_by_user_id=model.confirmed_by_user_id,
+            confirmed_at=model.confirmed_at,
             table_verified_at=model.table_verified_at,
         )
 
@@ -293,6 +296,7 @@ class SqlAlchemyOrderRepository:
                 quantity=line.quantity,
                 unit_price_snapshot=line.unit_price_snapshot,
                 notes=line.notes,
+                requires_kitchen=line.requires_kitchen,
             )
             for line in lines
         )

@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,29 @@ class SqlAlchemyTicketIssuer:
 
     async def create_for_order(self, order_id: UUID) -> UUID:
         ticket = KitchenTicketModel(order_id=order_id)
+        from restaurant_app.modules.m04_orders.adapters.outbound.models import (
+            OrderItemModel,
+            OrderModel,
+        )
+
+        has_kitchen_items = await self._session.scalar(
+            select(
+                select(OrderItemModel.id)
+                .where(OrderItemModel.order_id == order_id, OrderItemModel.requires_kitchen)
+                .exists()
+            )
+        )
+        if not has_kitchen_items:
+            actor_id = await self._session.scalar(
+                select(OrderModel.confirmed_by_user_id).where(OrderModel.id == order_id)
+            )
+            timestamp = await self._session.scalar(select(func.clock_timestamp()))
+            ticket.created_at = timestamp
+            ticket.status = "READY"
+            ticket.started_at = timestamp
+            ticket.ready_at = timestamp
+            ticket.started_by_user_id = actor_id
+            ticket.ready_by_user_id = actor_id
         self._session.add(ticket)
         try:
             await self._session.flush()
@@ -48,6 +71,7 @@ class KitchenProgress:
     status: str
     started_at: datetime | None
     ready_at: datetime | None
+    needs_item_delivery: bool = False
 
 
 class KitchenProgressReader(Protocol):
@@ -68,4 +92,9 @@ class SqlAlchemyKitchenProgressReader:
         ).one_or_none()
         if ticket is None:
             return None
-        return KitchenProgress(ticket.status, ticket.started_at, ticket.ready_at)
+        from restaurant_app.modules.m05_kitchen.adapters.outbound.item_service import (
+            SqlAlchemyItemService,
+        )
+
+        requires_delivery = await SqlAlchemyItemService(self._session).needs_delivery(order_id)
+        return KitchenProgress(ticket.status, ticket.started_at, ticket.ready_at, requires_delivery)

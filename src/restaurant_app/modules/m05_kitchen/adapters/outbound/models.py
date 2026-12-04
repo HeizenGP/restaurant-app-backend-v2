@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import TIMESTAMP
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -75,4 +75,23 @@ class KitchenTicketModel(Base):
         PG_UUID(as_uuid=True),
         ForeignKey("public.users.id", ondelete="RESTRICT"),
         nullable=True,
+    )
+
+
+class ItemServiceEventModel(Base):
+    __tablename__ = "item_service_events"
+    __table_args__ = {"schema": "public"}  # noqa: RUF012
+
+    item_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("public.order_items.id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    stage: Mapped[str] = mapped_column(String(12), primary_key=True)
+    quantity: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("public.users.id", ondelete="RESTRICT")
+    )
+    recorded_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=text("clock_timestamp()")
     )

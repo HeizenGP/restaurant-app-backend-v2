@@ -46,6 +46,7 @@ class OrderProductReader:
                 name=product.name,
                 price=product.price,
                 is_available=product.is_available,
+                requires_kitchen=product.requires_kitchen,
             )
         )
 
@@ -126,11 +127,3 @@ async def require_order_reviewer(principal: CurrentPrincipal) -> Principal:
 
 
 OrderReviewer = Annotated[Principal, Depends(require_order_reviewer)]
-
-
-async def require_order_waiter(principal: CurrentPrincipal) -> Principal:
-    AuthorizeRoles(RoleCode.WAITER)(principal)
-    return principal
-
-
-OrderWaiter = Annotated[Principal, Depends(require_order_waiter)]

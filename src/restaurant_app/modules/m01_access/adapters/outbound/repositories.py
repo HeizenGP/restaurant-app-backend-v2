@@ -28,6 +28,15 @@ from restaurant_app.modules.m01_access.domain.errors import (
 )
 
 
+async def read_user_display_names(session: AsyncSession, user_ids: set[UUID]) -> dict[UUID, str]:
+    if not user_ids:
+        return {}
+    rows = await session.execute(
+        select(UserModel.id, UserModel.display_name).where(UserModel.id.in_(user_ids))
+    )
+    return dict(rows.all())
+
+
 class SqlAlchemyUserRepository:
     """Persist users and cumulative roles within the caller-owned transaction."""
 

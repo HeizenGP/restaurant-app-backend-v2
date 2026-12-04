@@ -32,6 +32,7 @@ class SaveProduct:
         product_id: UUID | None = None,
         image_url: str | None = None,
         description: str | None = None,
+        requires_kitchen: bool | None = None,
     ) -> Product:
         self._authorize(actor)
         if product_id is None and (category_id is None or name is None or price is None):
@@ -43,6 +44,7 @@ class SaveProduct:
             and price is None
             and image_url is None
             and description is None
+            and requires_kitchen is None
         ):
             raise InvalidCatalogValueError("At least one product field is required")
         if category_id is not None and await self._catalog.get_category(category_id) is None:
@@ -68,6 +70,8 @@ class SaveProduct:
                 create_kwargs["image_url"] = image_url
             if description is not None:
                 create_kwargs["description"] = description
+            if requires_kitchen is not None:
+                create_kwargs["requires_kitchen"] = requires_kitchen
             return await self._catalog.create_product(**create_kwargs)
         update_kwargs: dict[str, Any] = {
             "category_id": category_id,
@@ -78,4 +82,6 @@ class SaveProduct:
             update_kwargs["image_url"] = image_url
         if description is not None:
             update_kwargs["description"] = description
+        if requires_kitchen is not None:
+            update_kwargs["requires_kitchen"] = requires_kitchen
         return await self._catalog.update_product(product_id, **update_kwargs)

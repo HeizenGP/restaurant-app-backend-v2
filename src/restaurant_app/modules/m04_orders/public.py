@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from restaurant_app.modules.m01_access.public import Principal
+from restaurant_app.modules.m01_access.public import Principal, read_user_display_names
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItemModel, OrderModel
 from restaurant_app.modules.m04_orders.adapters.outbound.repositories import (
     SqlAlchemyOrderRepository,
@@ -68,6 +68,8 @@ class KitchenOrderLine:
     product_name_snapshot: str
     quantity: int
     notes: str | None = None
+    item_id: UUID | None = None
+    requires_kitchen: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +79,7 @@ class OrderForKitchen:
     lines: tuple[KitchenOrderLine, ...]
     table_id: UUID | None = None
     table_code: str | None = None
+    registered_by_name: str | None = None
 
 
 class KitchenOrderReader(Protocol):
@@ -105,6 +108,12 @@ class SqlAlchemyKitchenOrderReader:
         ).all()
         if not orders:
             return {}
+        actor_ids = {
+            order.id: order.created_by_user_id or order.customer_user_id for order in orders
+        }
+        actor_names = await read_user_display_names(
+            self._session, {user_id for user_id in actor_ids.values() if user_id is not None}
+        )
         table_ids = [order.table_id for order in orders if order.table_id is not None]
         table_codes: dict[UUID, str] = {}
         if table_ids:
@@ -131,6 +140,8 @@ class SqlAlchemyKitchenOrderReader:
                     line.product_name_snapshot,
                     line.quantity,
                     notes=line.notes,
+                    item_id=line.id,
+                    requires_kitchen=line.requires_kitchen,
                 )
             )
         return {
@@ -140,6 +151,9 @@ class SqlAlchemyKitchenOrderReader:
                 tuple(by_order[order.id]),
                 table_id=order.table_id,
                 table_code=table_codes.get(order.table_id) if order.table_id else None,
+                registered_by_name=actor_names.get(actor_id)
+                if (actor_id := actor_ids[order.id])
+                else None,
             )
             for order in orders
         }

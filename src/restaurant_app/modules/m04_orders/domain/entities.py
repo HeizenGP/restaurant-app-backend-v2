@@ -42,6 +42,7 @@ class ProductQuote:
     name: str
     price: Decimal
     is_available: bool
+    requires_kitchen: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +60,7 @@ class OrderLine:
     unit_price_snapshot: Decimal
     id: UUID | None = None
     notes: str | None = None
+    requires_kitchen: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,3 +85,9 @@ class Order:
     table_account_id: UUID | None = None
     table_code: str | None = None
     preferred_payment_method: str | None = None
+    confirmed_by_user_id: UUID | None = None
+    confirmed_at: datetime | None = None
+
+    @property
+    def registered_by_user_id(self) -> UUID | None:
+        return self.created_by_user_id or self.customer_user_id

@@ -5,6 +5,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     ForeignKey,
     Index,
@@ -198,4 +199,5 @@ class OrderItemModel(Base):
     product_name_snapshot: Mapped[str] = mapped_column(String(160), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     unit_price_snapshot: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    requires_kitchen: Mapped[bool] = mapped_column(Boolean, server_default=text("TRUE"))
     notes: Mapped[str | None] = mapped_column(String(240), nullable=True)

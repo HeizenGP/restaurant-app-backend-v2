@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 from restaurant_app.core.config import AppEnvironment, Settings, get_settings
 from restaurant_app.core.database import DatabaseResources, create_database_resources
 from restaurant_app.core.dependencies import DatabaseReady
+from restaurant_app.core.realtime_routes import router as realtime_router
 from restaurant_app.modules.administration.audit import router as audit_router
 from restaurant_app.modules.administration.notifications import router as notifications_router
 from restaurant_app.modules.administration.routes import router as administration_router
@@ -149,6 +150,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(reports_router, prefix=app_settings.api_v1_prefix)
     application.include_router(fulfillment_router, prefix=app_settings.api_v1_prefix)
     application.include_router(delivery_router, prefix=app_settings.api_v1_prefix)
+    application.include_router(realtime_router, prefix=app_settings.api_v1_prefix)
 
     uploads_dir = Path("uploads")
     uploads_dir.mkdir(parents=True, exist_ok=True)

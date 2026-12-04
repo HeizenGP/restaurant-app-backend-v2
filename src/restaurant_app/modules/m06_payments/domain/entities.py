@@ -104,6 +104,7 @@ class TableAccountOrder:
     lines: tuple[TableAccountLine, ...]
     kitchen_status: str | None = None
     fulfillment_kind: str | None = None
+    pending_item_delivery: bool = False
     preferred_payment_method: str | None = None
 
     @property

@@ -138,12 +138,9 @@ class ConfirmOrder:
     @staticmethod
     def _authorize(actor: Principal, order: Order) -> None:
         if order.modality is Modality.LOCAL:
-            if order.channel is Channel.WAITER:
-                AuthorizeRoles(RoleCode.WAITER)(actor)
-            elif order.channel is Channel.APP:
-                AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN)(actor)
-            else:
+            if order.channel not in {Channel.WAITER, Channel.APP}:
                 raise OrderConflictError("Unsupported local order channel")
+            AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN)(actor)
         else:
             AuthorizeRoles(RoleCode.ADMIN)(actor)
             if order.channel not in {Channel.APP, Channel.PHONE, Channel.WHATSAPP}:

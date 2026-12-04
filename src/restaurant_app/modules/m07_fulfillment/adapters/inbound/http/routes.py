@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Header
 
 from restaurant_app.core.dependencies import DatabaseSession
+from restaurant_app.core.realtime import realtime_hub
 from restaurant_app.modules.m01_access.public import CurrentPrincipal
 from restaurant_app.modules.m07_fulfillment.adapters.inbound.http.dependencies import (
     FulfillmentAdmin,
@@ -31,6 +32,12 @@ async def serve_order(
     fulfillment = await record_fulfillment_handler(session, kind=FulfillmentKind.SERVED)(
         actor=actor, order_id=order_id, request_key=request_key
     )
+    await realtime_hub.notify_order_event_from_db(
+        session,
+        "order.updated",
+        order_id=order_id,
+        extra={"fulfillment": FulfillmentKind.SERVED.value},
+    )
     return FulfillmentResponse.from_domain(fulfillment)
 
 
@@ -40,6 +47,12 @@ async def record_pickup(
 ) -> FulfillmentResponse:
     fulfillment = await record_fulfillment_handler(session, kind=FulfillmentKind.PICKED_UP)(
         actor=actor, order_id=order_id, request_key=request_key
+    )
+    await realtime_hub.notify_order_event_from_db(
+        session,
+        "order.updated",
+        order_id=order_id,
+        extra={"fulfillment": FulfillmentKind.PICKED_UP.value},
     )
     return FulfillmentResponse.from_domain(fulfillment)
 
@@ -51,6 +64,12 @@ async def record_delivery(
     fulfillment = await record_fulfillment_handler(session, kind=FulfillmentKind.DELIVERED)(
         actor=actor, order_id=order_id, request_key=request_key
     )
+    await realtime_hub.notify_order_event_from_db(
+        session,
+        "order.updated",
+        order_id=order_id,
+        extra={"fulfillment": FulfillmentKind.DELIVERED.value},
+    )
     return FulfillmentResponse.from_domain(fulfillment)
 
 
@@ -59,6 +78,12 @@ async def close_order(
     order_id: UUID, request_key: RequestKey, actor: FulfillmentAdmin, session: DatabaseSession
 ) -> TrackingResponse:
     await close_order_handler(session)(actor=actor, order_id=order_id, request_key=request_key)
+    await realtime_hub.notify_order_event_from_db(
+        session,
+        "order.updated",
+        order_id=order_id,
+        extra={"status": "CLOSED"},
+    )
     tracking = await get_tracking_handler(session)(actor=actor, order_id=order_id)
     return TrackingResponse.from_domain(tracking)
 

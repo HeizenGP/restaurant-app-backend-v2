@@ -28,6 +28,7 @@ class ProductCreateRequest(StrictRequest):
     price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     image_url: str | None = Field(default=None, max_length=500)
     description: str | None = Field(default=None, max_length=500)
+    requires_kitchen: bool | None = None
 
 
 class ProductPatchRequest(StrictRequest):
@@ -36,6 +37,7 @@ class ProductPatchRequest(StrictRequest):
     price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     image_url: str | None = Field(default=None, max_length=500)
     description: str | None = Field(default=None, max_length=500)
+    requires_kitchen: bool | None = None
 
     @model_validator(mode="after")
     def require_change(self) -> Self:
@@ -45,6 +47,7 @@ class ProductPatchRequest(StrictRequest):
             and self.price is None
             and self.image_url is None
             and self.description is None
+            and self.requires_kitchen is None
         ):
             raise ValueError("at least one product field is required")
         return self
@@ -84,6 +87,7 @@ class ProductResponse(BaseModel):
     minimum_stock: int = 10
     stock_qty: int
     is_available: bool
+    requires_kitchen: bool = True
     image_url: str | None = None
     description: str | None = None
 
@@ -97,6 +101,7 @@ class ProductResponse(BaseModel):
             stock_qty=product.stock_qty,
             minimum_stock=product.minimum_stock,
             is_available=product.is_available,
+            requires_kitchen=product.requires_kitchen,
             image_url=product.image_url,
             description=product.description,
         )
@@ -115,6 +120,7 @@ class CatalogProductResponse(BaseModel):
     minimum_stock: int = 10
     stock_qty: int = 0
     is_available: bool = True
+    requires_kitchen: bool = True
     image_url: str | None = None
     description: str | None = None
 
@@ -129,6 +135,7 @@ class CatalogProductResponse(BaseModel):
             stock_qty=product.stock_qty,
             minimum_stock=product.minimum_stock,
             is_available=product.is_available,
+            requires_kitchen=product.requires_kitchen,
             image_url=product.image_url,
             description=product.description,
         )

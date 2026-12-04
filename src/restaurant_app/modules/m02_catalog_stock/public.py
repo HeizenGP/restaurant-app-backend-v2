@@ -39,6 +39,7 @@ class ProductQuoteReader:
                 price=model.price,
                 stock_qty=model.stock_qty,
                 is_available=model.is_available,
+            requires_kitchen=model.requires_kitchen,
             )
         )
 
