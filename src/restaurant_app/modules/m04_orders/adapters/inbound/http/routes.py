@@ -24,6 +24,7 @@ from restaurant_app.modules.m04_orders.adapters.inbound.http.schemas import (
     WaiterOrderCreateRequest,
 )
 from restaurant_app.modules.m04_orders.adapters.outbound import SqlAlchemyOrderRepository
+from restaurant_app.modules.m04_orders.application.use_cases.cancel_order import CancelOrder
 from restaurant_app.modules.m04_orders.application.use_cases.decide_order import DecideOrder
 from restaurant_app.modules.m04_orders.application.use_cases.get_order import GetOrder, ListOrders
 from restaurant_app.modules.m04_orders.domain.entities import Channel
@@ -49,6 +50,7 @@ async def create_app_request(
         delivery_address=payload.delivery_address,
         contact_name=payload.contact_name,
         contact_phone=payload.contact_phone,
+        preferred_payment_method=payload.preferred_payment_method,
     )
     return OrderResponse.from_domain(order)
 
@@ -70,6 +72,7 @@ async def create_manual_request(
         delivery_address=payload.delivery_address,
         contact_name=payload.contact_name,
         contact_phone=payload.contact_phone,
+        preferred_payment_method=payload.preferred_payment_method,
     )
     return OrderResponse.from_domain(order)
 
@@ -130,4 +133,14 @@ async def confirm_request(
     order = await confirm_order_handler(session)(
         actor=actor, order_id=order_id, request_key=request_key
     )
+    return OrderResponse.from_domain(order)
+
+
+@router.post("/{order_id}/cancel", response_model=OrderResponse)
+async def cancel_request(
+    order_id: UUID,
+    actor: OrderReviewer,
+    session: DatabaseSession,
+) -> OrderResponse:
+    order = await CancelOrder(session)(actor=actor, order_id=order_id)
     return OrderResponse.from_domain(order)

@@ -102,6 +102,7 @@ class TableAccountOrder:
     lines: tuple[TableAccountLine, ...]
     kitchen_status: str | None = None
     fulfillment_kind: str | None = None
+    preferred_payment_method: str | None = None
 
     @property
     def balance(self) -> Decimal:
@@ -137,6 +138,7 @@ class TableAccountSummary:
     orders: tuple[TableAccountOrder, ...]
     payments: tuple[TableAccountPayment, ...]
     supports_item_selection: bool = False
+    preferred_payment_method: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

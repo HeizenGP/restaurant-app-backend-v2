@@ -13,6 +13,8 @@ from tests.integration.test_m04_confirm_order import (
     actor,
     api_client,
     bearer,
+    open_register,
+    prepare_order,
     product,
     table,
 )
@@ -48,8 +50,7 @@ async def test_registered_customer_two_orders_one_table_account_full_collection(
         assert login.status_code == 200, login.text
         customer = {"Authorization": "Bearer " + login.json()["access_token"]}
         staff = bearer(client, staff_email)
-        shift = client.post("/api/v1/cash-shifts", headers=staff, json={"initial_amount": 0})
-        assert shift.status_code == 201, shift.text
+        open_register(client, staff)
 
         def submit_order(key: str, selected_table: UUID) -> Response:
             return client.post(
@@ -126,6 +127,8 @@ async def test_registered_customer_two_orders_one_table_account_full_collection(
         second = create_order("customer-second")
         assert second["table_account_id"] == first["table_account_id"]
         approve_and_confirm(str(second["id"]), "second")
+        prepare_order(client, staff, str(first["id"]))
+        prepare_order(client, staff, str(second["id"]))
 
         account_path = f"/api/v1/tables/{table_id}/account"
         account = client.get(account_path, headers=staff)

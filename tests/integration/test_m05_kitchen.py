@@ -162,7 +162,8 @@ async def test_kitchen_list_filters_detail_permissions_and_manual_ready(
         kitchen = bearer(client, kitchen_email)
         second_kitchen = bearer(client, second_kitchen_email)
         super_admin = bearer(client, super_email)
-        for email in (admin_email, waiter_email, customer_email):
+        assert client.get(path, headers=bearer(client, admin_email)).status_code == 200
+        for email in (waiter_email, customer_email):
             unauthorized = bearer(client, email)
             assert client.get(path, headers=unauthorized).status_code == 403
             assert client.get(f"{path}/{local_ticket}", headers=unauthorized).status_code == 403

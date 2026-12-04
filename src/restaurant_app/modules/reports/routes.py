@@ -1,10 +1,9 @@
 """Reports and KPIs endpoint for KAIRO Admin Dashboard."""
 
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo
 from decimal import Decimal
-
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
@@ -20,6 +19,7 @@ from restaurant_app.modules.m02_catalog_stock.adapters.outbound.models import Pr
 from restaurant_app.modules.m03_tables.adapters.outbound.models import RestaurantTableModel
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItemModel, OrderModel
 from restaurant_app.modules.m06_payments.adapters.outbound.models import PaymentModel
+from restaurant_app.modules.m06_payments.adapters.outbound.valid_payments import active_payment
 
 router = APIRouter(prefix="/reports", tags=["Reports & Analytics"])
 
@@ -74,11 +74,16 @@ async def get_dashboard_stats(
     actor: DashboardPrincipal,
     session: DatabaseSession,
 ) -> DashboardStatsResponse:
-    today_start = datetime.now(ZoneInfo("America/Lima")).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+    today_start = (
+        datetime.now(ZoneInfo("America/Lima"))
+        .replace(hour=0, minute=0, second=0, microsecond=0)
+        .astimezone(UTC)
+    )
 
     # 1. Total sales today (sum of collections)
     today_sales_query = select(func.coalesce(func.sum(PaymentModel.amount), Decimal("0"))).where(
         PaymentModel.kind == "COLLECTION",
+        active_payment(),
         PaymentModel.recorded_at >= today_start,
     )
     today_sales_val = await session.scalar(today_sales_query) or Decimal("0")
@@ -108,7 +113,9 @@ async def get_dashboard_stats(
     total_products_query = select(func.count(ProductModel.id))
     total_products_count = await session.scalar(total_products_query) or 0
 
-    low_stock_query = select(func.count(ProductModel.id)).where(ProductModel.stock_qty <= ProductModel.minimum_stock)
+    low_stock_query = select(func.count(ProductModel.id)).where(
+        ProductModel.stock_qty <= ProductModel.minimum_stock
+    )
     low_stock_count = await session.scalar(low_stock_query) or 0
 
     # 6. Orders by modality
@@ -131,6 +138,8 @@ async def get_dashboard_stats(
     top_rows = (
         await session.execute(
             select(OrderItemModel.product_name_snapshot, func.sum(OrderItemModel.quantity))
+            .join(OrderModel, OrderModel.id == OrderItemModel.order_id)
+            .where(OrderModel.status == "CLOSED")
             .group_by(OrderItemModel.product_name_snapshot)
             .order_by(func.sum(OrderItemModel.quantity).desc())
             .limit(5)

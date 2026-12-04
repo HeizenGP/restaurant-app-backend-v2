@@ -86,6 +86,7 @@ class OrderRepository(Protocol):
         delivery_address: str | None,
         contact_name: str | None,
         contact_phone: str | None,
+        preferred_payment_method: str | None = None,
         lines: tuple[OrderLine, ...],
     ) -> Order: ...
 

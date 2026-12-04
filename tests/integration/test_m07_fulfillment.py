@@ -17,6 +17,7 @@ from tests.integration.test_m04_confirm_order import (
     app_order_payload,
     async_clients,
     bearer,
+    open_register,
     product,
     table,
     wait_for_lock_waiters,
@@ -78,6 +79,7 @@ async def test_local_service_closure_tracking_and_audit(database: asyncpg.Connec
         super_admin = bearer(client, super_email)
         kitchen = bearer(client, kitchen_email)
         cashier = bearer(client, cashier_email)
+        open_register(client, cashier)
         customer = bearer(client, customer_email)
         order_id = waiter_order(client, waiter, table_id, product_id)
         base = f"/api/v1/orders/{order_id}"
@@ -92,7 +94,7 @@ async def test_local_service_closure_tracking_and_audit(database: asyncpg.Connec
             client.post(
                 f"{base}/serve", headers={**admin, "Idempotency-Key": "admin-cannot-serve"}
             ).status_code
-            == 403
+            == 409
         )
         assert (
             client.post(
@@ -238,6 +240,7 @@ async def test_remote_handover_final_payment_close_and_owner_tracking(
         waiter = bearer(client, waiter_email)
         kitchen = bearer(client, kitchen_email)
         cashier = bearer(client, cashier_email)
+        open_register(client, cashier)
         created = client.post(
             "/api/v1/orders",
             json=app_order_payload(modality, product_id),
@@ -385,6 +388,7 @@ async def test_concurrent_close_different_keys_preserves_single_audit(
         admin = bearer(client, admin_email)
         kitchen = bearer(client, kitchen_email)
         cashier = bearer(client, cashier_email)
+        open_register(client, cashier)
         order_id = waiter_order(client, waiter, table_id, product_id)
         ready_ticket(client, kitchen, order_id)
         base = f"/api/v1/orders/{order_id}"
@@ -453,6 +457,7 @@ async def test_close_rolls_back_if_idempotency_persistence_fails(
         admin = bearer(client, admin_email)
         kitchen = bearer(client, kitchen_email)
         cashier = bearer(client, cashier_email)
+        open_register(client, cashier)
         order_id = waiter_order(client, waiter, table_id, product_id)
         ready_ticket(client, kitchen, order_id)
         base = f"/api/v1/orders/{order_id}"

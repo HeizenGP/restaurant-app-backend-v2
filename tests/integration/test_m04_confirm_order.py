@@ -93,6 +93,22 @@ def bearer(client: TestClient, email: str) -> dict[str, str]:
     return {"Authorization": "Bearer " + response.json()["access_token"]}
 
 
+def open_register(client: TestClient, headers: dict[str, str]) -> None:
+    response = client.post("/api/v1/cash-shifts", headers=headers, json={"initial_amount": 0})
+    assert response.status_code == 201, response.text
+
+
+def prepare_order(client: TestClient, headers: dict[str, str], order_id: UUID | str) -> None:
+    tickets = client.get("/api/v1/kitchen/tickets", headers=headers)
+    assert tickets.status_code == 200, tickets.text
+    ticket = next(entry for entry in tickets.json() if entry["order_id"] == str(order_id))
+    path = f"/api/v1/kitchen/tickets/{ticket['id']}"
+    started = client.post(f"{path}/start", headers=headers)
+    assert started.status_code == 200, started.text
+    ready = client.post(f"{path}/ready", headers=headers, json={"all_items_prepared": True})
+    assert ready.status_code == 200, ready.text
+
+
 async def product(database: asyncpg.Connection, *, price: str = "10.00", stock: int = 10) -> UUID:
     category_id = await database.fetchval(
         "INSERT INTO public.categories(name) VALUES($1) RETURNING id", f"Platos-{uuid4()}"

@@ -13,7 +13,11 @@ from restaurant_app.core.dependencies import DatabaseSession
 from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel
 from restaurant_app.modules.m06_payments.adapters.inbound.http.dependencies import Cashier
 from restaurant_app.modules.m06_payments.adapters.outbound.cash_shifts import get_open_shift
-from restaurant_app.modules.m06_payments.adapters.outbound.models import CashShiftModel, PaymentModel
+from restaurant_app.modules.m06_payments.adapters.outbound.models import (
+    CashShiftModel,
+    PaymentModel,
+)
+from restaurant_app.modules.m06_payments.adapters.outbound.valid_payments import active_payment
 from restaurant_app.modules.m06_payments.domain.errors import PaymentConflictError
 
 router = APIRouter(prefix="/cash-shifts", tags=["M06 register"])
@@ -45,18 +49,24 @@ class CashShiftResponse(BaseModel):
     difference: Decimal | None
 
 
-async def _summaries(session: DatabaseSession, shifts: list[CashShiftModel]) -> list[CashShiftResponse]:
+async def _summaries(
+    session: DatabaseSession, shifts: list[CashShiftModel]
+) -> list[CashShiftResponse]:
     if not shifts:
         return []
     users = {shift.opened_by_id for shift in shifts}
     users.update(shift.closed_by_id for shift in shifts if shift.closed_by_id)
-    names = dict((await session.execute(
-        select(UserModel.id, UserModel.display_name).where(UserModel.id.in_(users))
-    )).tuples().all())
+    names = dict(
+        (
+            await session.execute(
+                select(UserModel.id, UserModel.display_name).where(UserModel.id.in_(users))
+            )
+        ).all()
+    )
     totals: dict[UUID, dict[str, Decimal]] = {}
     rows = await session.execute(
         select(PaymentModel.cash_shift_id, PaymentModel.method_code, func.sum(PaymentModel.amount))
-        .where(PaymentModel.cash_shift_id.in_([shift.id for shift in shifts]))
+        .where(PaymentModel.cash_shift_id.in_([shift.id for shift in shifts]), active_payment())
         .group_by(PaymentModel.cash_shift_id, PaymentModel.method_code)
     )
     for shift_id, method, amount in rows:
@@ -67,20 +77,24 @@ async def _summaries(session: DatabaseSession, shifts: list[CashShiftModel]) -> 
     for shift in shifts:
         methods = totals.get(shift.id, {})
         expected = shift.initial_amount + methods.get("EFECTIVO", Decimal(0))
-        result.append(CashShiftResponse(
-            id=shift.id,
-            opened_at=shift.opened_at,
-            opened_by=names[shift.opened_by_id],
-            initial_amount=shift.initial_amount,
-            opening_notes=shift.opening_notes,
-            closed_at=shift.closed_at,
-            closed_by=names.get(shift.closed_by_id) if shift.closed_by_id else None,
-            counted_cash=shift.counted_cash,
-            closing_notes=shift.closing_notes,
-            totals=methods,
-            expected_cash=expected,
-            difference=shift.counted_cash - expected if shift.counted_cash is not None else None,
-        ))
+        result.append(
+            CashShiftResponse(
+                id=shift.id,
+                opened_at=shift.opened_at,
+                opened_by=names[shift.opened_by_id],
+                initial_amount=shift.initial_amount,
+                opening_notes=shift.opening_notes,
+                closed_at=shift.closed_at,
+                closed_by=names.get(shift.closed_by_id) if shift.closed_by_id else None,
+                counted_cash=shift.counted_cash,
+                closing_notes=shift.closing_notes,
+                totals=methods,
+                expected_cash=expected,
+                difference=shift.counted_cash - expected
+                if shift.counted_cash is not None
+                else None,
+            )
+        )
     return result
 
 
@@ -98,21 +112,27 @@ async def list_shifts(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[CashShiftResponse]:
     shifts = await session.scalars(
-        select(CashShiftModel).where(CashShiftModel.closed_at.is_not(None))
+        select(CashShiftModel)
+        .where(CashShiftModel.closed_at.is_not(None))
         .order_by(CashShiftModel.opened_at.desc(), CashShiftModel.id)
-        .limit(limit).offset(offset)
+        .limit(limit)
+        .offset(offset)
     )
     return await _summaries(session, list(shifts))
 
 
 @router.post("", status_code=201)
-async def open_shift(body: OpenShiftRequest, actor: Cashier, session: DatabaseSession) -> CashShiftResponse:
+async def open_shift(
+    body: OpenShiftRequest, actor: Cashier, session: DatabaseSession
+) -> CashShiftResponse:
     if await get_open_shift(session, lock=True) is not None:
         raise PaymentConflictError("Ya existe un turno de caja abierto")
     assert actor.user_id is not None
     shift = CashShiftModel(
-        opened_at=datetime.now(UTC), opened_by_id=actor.user_id,
-        initial_amount=body.initial_amount, opening_notes=body.notes,
+        opened_at=datetime.now(UTC),
+        opened_by_id=actor.user_id,
+        initial_amount=body.initial_amount,
+        opening_notes=body.notes,
     )
     session.add(shift)
     await session.flush()

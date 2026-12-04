@@ -55,6 +55,7 @@ class CreateOrder:
         delivery_address: str | None,
         contact_name: str | None,
         contact_phone: str | None,
+        preferred_payment_method: str | None = None,
     ) -> Order:
         if channel is Channel.APP:
             if actor.kind.value == "USER":
@@ -100,18 +101,34 @@ class CreateOrder:
             or (delivery_address is not None and len(delivery_address) > 1000)
         ):
             raise InvalidOrderError("Order contact or address exceeds its allowed length")
+        normalized_payment_method: str | None = None
+        if preferred_payment_method is not None:
+            normalized_payment_method = preferred_payment_method.strip().upper()
+            if normalized_payment_method not in {
+                "EFECTIVO",
+                "YAPE",
+                "PLIN",
+                "TARJETA",
+                "MIXTO",
+            }:
+                raise InvalidOrderError(
+                    "preferred_payment_method must be EFECTIVO, YAPE, PLIN, TARJETA or MIXTO"
+                )
         actor_id = actor.user_id or actor.session_id
+        fingerprint_payload: dict[str, object] = {
+            "modality": modality,
+            "channel": channel,
+            "items": sorted((str(item.product_id), item.quantity) for item in items),
+            "table_id": str(table_id) if table_id else None,
+            "delivery_address": delivery_address,
+            "contact_name": contact_name,
+            "contact_phone": contact_phone,
+        }
+        if normalized_payment_method is not None:
+            fingerprint_payload["preferred_payment_method"] = normalized_payment_method
         fingerprint = hashlib.sha256(
             json.dumps(
-                {
-                    "modality": modality,
-                    "channel": channel,
-                    "items": sorted((str(item.product_id), item.quantity) for item in items),
-                    "table_id": str(table_id) if table_id else None,
-                    "delivery_address": delivery_address,
-                    "contact_name": contact_name,
-                    "contact_phone": contact_phone,
-                },
+                fingerprint_payload,
                 sort_keys=True,
                 separators=(",", ":"),
             ).encode()
@@ -207,5 +224,6 @@ class CreateOrder:
             delivery_address=delivery_address,
             contact_name=contact_name,
             contact_phone=contact_phone,
+            preferred_payment_method=normalized_payment_method,
             lines=tuple(lines),
         )

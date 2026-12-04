@@ -13,10 +13,12 @@ from restaurant_app.core.database import Base
 
 class AuditEvent(Base):
     __tablename__ = "admin_audit_events"
-    __table_args__ = {"schema": "public"}
+    __table_args__ = {"schema": "public"}  # noqa: RUF012
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    recorded_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), server_default=text("clock_timestamp()"))
+    recorded_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=text("clock_timestamp()")
+    )
     actor_id: Mapped[UUID | None]
     resource: Mapped[str] = mapped_column(String(32))
     resource_id: Mapped[str | None] = mapped_column(String(80))
@@ -26,11 +28,15 @@ class AuditEvent(Base):
     after: Mapped[dict | None] = mapped_column(JSONB)
 
 
-async def record_access(session: AsyncSession, *, action: str, actor_id: UUID | None, success: bool) -> None:
-    session.add(AuditEvent(
-        actor_id=actor_id, resource="access", action=action,
-        outcome="SUCCESS" if success else "REJECTED",
-    ))
+async def record_access(
+    session: AsyncSession, *, action: str, actor_id: UUID | None, success: bool
+) -> None:
+    session.add(
+        AuditEvent(
+            actor_id=actor_id,
+            resource="access",
+            action=action,
+            outcome="SUCCESS" if success else "REJECTED",
+        )
+    )
     await session.flush()
-
-

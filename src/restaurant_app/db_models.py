@@ -1,5 +1,8 @@
 """Import registry for Alembic; mappings remain owned by their adapters."""
 
+from restaurant_app.modules.administration.audit_store import AuditEvent
+from restaurant_app.modules.administration.routes import WorkShift
+from restaurant_app.modules.administration.settings import RestaurantSetting
 from restaurant_app.modules.m01_access.adapters.outbound.models import (
     AuthSessionModel,
     RoleModel,
@@ -21,14 +24,24 @@ from restaurant_app.modules.m04_orders.adapters.outbound.models import (
     OrderModel,
 )
 from restaurant_app.modules.m05_kitchen.adapters.outbound.models import KitchenTicketModel
-from restaurant_app.modules.m06_payments.adapters.outbound.models import PaymentModel
+from restaurant_app.modules.m06_payments.adapters.outbound.models import (
+    CashShiftModel,
+    PaymentModel,
+    PaymentVoidModel,
+    TablePaymentAllocation,
+)
 from restaurant_app.modules.m07_fulfillment.adapters.outbound.models import (
     FulfillmentModel,
 )
 from restaurant_app.shared.adapters.outbound.models import IdempotencyRequestModel
 
 __all__ = [
+    "AuditEvent",
     "AuthSessionModel",
+    "CashShiftModel",
+    "RestaurantSetting",
+    "TablePaymentAllocation",
+    "WorkShift",
     "CategoryModel",
     "FulfillmentModel",
     "IdempotencyRequestModel",
@@ -36,6 +49,7 @@ __all__ = [
     "OrderItemModel",
     "OrderModel",
     "PaymentModel",
+    "PaymentVoidModel",
     "ProductModel",
     "RestaurantTableModel",
     "RoleModel",

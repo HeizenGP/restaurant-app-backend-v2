@@ -10,6 +10,8 @@ from tests.integration.test_m04_confirm_order import (
     actor,
     api_client,
     bearer,
+    open_register,
+    prepare_order,
     product,
     table,
 )
@@ -24,9 +26,11 @@ async def test_reference_validation_history_and_idempotency(database: asyncpg.Co
     table_id = await table(database)
     _, waiter_email = await actor(database, "WAITER")
     _, cashier_email = await actor(database, "CASHIER")
+    _, cook_email = await actor(database, "KITCHEN")
     with api_client() as client:
         waiter = bearer(client, waiter_email)
         cashier = bearer(client, cashier_email)
+        open_register(client, cashier)
         order = client.post(
             "/api/v1/orders/waiter",
             json={
@@ -37,6 +41,7 @@ async def test_reference_validation_history_and_idempotency(database: asyncpg.Co
         )
         assert order.status_code == 201, order.text
         order_id = UUID(order.json()["id"])
+        prepare_order(client, bearer(client, cook_email), order_id)
         path = f"/api/v1/orders/{order_id}/payments"
         invalid = [
             {"method_code": "SIMULADO"},

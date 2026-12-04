@@ -122,12 +122,12 @@ async def test_catalog_crud_stock_audit_and_manual_availability(
         assert [product["name"] for product in products.json()] == ["Chaufa especial"]
         assert Decimal(products.json()[0]["price"]) == Decimal("24.25")
         assert products.json()[0]["available_for_sale"] is False
-        assert "stock_qty" not in products.json()[0]
+        assert products.json()[0]["stock_qty"] == 0
 
         for quantity in (8, 12, 12):
             response = client.put(
                 f"/api/v1/catalog/products/{product_id}/stock",
-                json={"quantity": quantity},
+                json={"quantity": quantity, "reason": "Conteo de integración"},
                 headers=headers,
             )
             assert response.status_code == 200, response.text
@@ -145,7 +145,7 @@ async def test_catalog_crud_stock_audit_and_manual_availability(
         assert unavailable.json()["is_available"] is False
         public_product = client.get(f"/api/v1/catalog/categories/{category_id}/products").json()[0]
         assert public_product["available_for_sale"] is False
-        assert "stock_qty" not in public_product
+        assert public_product["stock_qty"] == 12
 
     movements = await database.fetch(
         """

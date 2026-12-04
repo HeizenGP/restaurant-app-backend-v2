@@ -308,3 +308,63 @@ async def test_read_hides_another_customers_order() -> None:
     with pytest.raises(OrderNotFoundError):
         await GetOrder(repo)(actor=principal(RoleCode.CUSTOMER), order_id=existing.id)
     assert await GetOrder(repo)(actor=principal(RoleCode.ADMIN), order_id=existing.id) == existing
+
+
+@pytest.mark.asyncio
+async def test_create_order_normalizes_and_validates_preferred_payment_method() -> None:
+    product = ProductQuote(uuid4(), "Chaufa", Decimal("20.00"), True)
+    created = order(modality=Modality.PICKUP)
+    orders = SimpleNamespace(
+        find_request=AsyncMock(return_value=None),
+        create_order=AsyncMock(return_value=created),
+    )
+    handler = CreateOrder(
+        orders,
+        SimpleNamespace(get_product=AsyncMock(return_value=product)),
+        SimpleNamespace(get_table=AsyncMock(return_value=None)),
+    )
+    customer = principal(RoleCode.CUSTOMER)
+    item = RequestedItem(product.id, 1)
+
+    await handler(
+        actor=customer,
+        request_key="pref-1",
+        modality=Modality.PICKUP,
+        channel=Channel.APP,
+        items=(item,),
+        table_id=None,
+        delivery_address=None,
+        contact_name="Luis",
+        contact_phone="999888777",
+        preferred_payment_method=" yape ",
+    )
+    assert orders.create_order.await_args is not None
+    assert orders.create_order.await_args.kwargs["preferred_payment_method"] == "YAPE"
+
+    await handler(
+        actor=customer,
+        request_key="pref-mixto",
+        modality=Modality.DELIVERY,
+        channel=Channel.APP,
+        items=(item,),
+        table_id=None,
+        delivery_address="Av. Larco 123",
+        contact_name="Luis",
+        contact_phone="999888777",
+        preferred_payment_method=" mixto ",
+    )
+    assert orders.create_order.await_args.kwargs["preferred_payment_method"] == "MIXTO"
+
+    with pytest.raises(InvalidOrderError):
+        await handler(
+            actor=customer,
+            request_key="pref-2",
+            modality=Modality.PICKUP,
+            channel=Channel.APP,
+            items=(item,),
+            table_id=None,
+            delivery_address=None,
+            contact_name="Luis",
+            contact_phone="999888777",
+            preferred_payment_method="BITCOIN",
+        )

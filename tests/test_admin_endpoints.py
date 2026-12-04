@@ -64,6 +64,11 @@ def test_users_list_and_create_and_status() -> None:
             new_callable=AsyncMock,
         ) as mock_create,
         patch(
+            "restaurant_app.modules.m01_access.adapters.outbound.repositories.SqlAlchemyUserRepository.find_by_id",
+            new_callable=AsyncMock,
+            return_value=sample_user,
+        ),
+        patch(
             "restaurant_app.modules.m01_access.adapters.outbound.repositories.SqlAlchemyUserRepository.set_active_status",
             new_callable=AsyncMock,
         ) as mock_status,
@@ -195,6 +200,8 @@ def test_payments_list_endpoint() -> None:
     mock_pm = MagicMock(spec=PaymentModel)
     mock_pm.id = p_id
     mock_pm.order_id = o_id
+    mock_pm.table_account_id = None
+    mock_pm.cash_shift_id = None
     mock_pm.kind = "COLLECTION"
     mock_pm.amount = Decimal("85.50")
     mock_pm.method_code = "YAPE"
@@ -202,9 +209,9 @@ def test_payments_list_endpoint() -> None:
     mock_pm.recorded_by_user_id = u_id
     mock_pm.recorded_at = datetime.now(UTC)
 
-    mock_scalars = MagicMock()
-    mock_scalars.all.return_value = [mock_pm]
-    mock_session.scalars.return_value = mock_scalars
+    result = MagicMock()
+    result.all.return_value = [(mock_pm, "Cajero", None, None, None, None, None)]
+    mock_session.execute.return_value = result
 
     with TestClient(app) as client:
         res = client.get("/api/v1/payments", headers={"Authorization": "Bearer fake"})

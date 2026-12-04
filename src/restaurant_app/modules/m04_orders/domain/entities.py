@@ -25,6 +25,8 @@ class OrderStatus(StrEnum):
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
     CONFIRMED = "CONFIRMED"
+    CANCELLED = "CANCELLED"
+    CLOSED = "CLOSED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,3 +80,4 @@ class Order:
     table_verified_at: datetime | None
     table_account_id: UUID | None = None
     table_code: str | None = None
+    preferred_payment_method: str | None = None

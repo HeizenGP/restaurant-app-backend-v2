@@ -10,6 +10,7 @@ from tests.integration.test_m04_confirm_order import (
     api_client,
     app_order_payload,
     bearer,
+    open_register,
 )
 
 pytest_plugins = ("tests.integration.test_initial_migration",)
@@ -24,6 +25,7 @@ async def test_super_admin_operates_all_seven_modules(database: asyncpg.Connecti
 
     with api_client() as client:
         root = bearer(client, super_email)
+        open_register(client, root)
         customer = bearer(client, customer_email)
 
         # M01: only a Super Admin may grant staff permissions across roles.
@@ -55,7 +57,7 @@ async def test_super_admin_operates_all_seven_modules(database: asyncpg.Connecti
         product_id = UUID(product.json()["id"])
         stock = client.put(
             f"/api/v1/catalog/products/{product_id}/stock",
-            json={"quantity": 4},
+            json={"quantity": 4, "reason": "Conteo de integración"},
             headers=root,
         )
         assert stock.status_code == 200 and stock.json()["stock_qty"] == 4

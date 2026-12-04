@@ -11,7 +11,10 @@ from restaurant_app.modules.administration.settings import enabled_staff_payment
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderModel
 from restaurant_app.modules.m06_payments.adapters.outbound.cash_shifts import require_open_shift
 from restaurant_app.modules.m06_payments.adapters.outbound.models import PaymentModel
-from restaurant_app.modules.m06_payments.adapters.outbound.order_allocations import allocate_order_payments
+from restaurant_app.modules.m06_payments.adapters.outbound.order_allocations import (
+    allocate_order_payments,
+)
+from restaurant_app.modules.m06_payments.adapters.outbound.valid_payments import active_payment
 from restaurant_app.modules.m06_payments.domain.entities import (
     AdvancePayment,
     CollectionPayment,
@@ -62,7 +65,7 @@ class SqlAlchemyCollectionRepository:
             (
                 await self._session.scalars(
                     select(PaymentModel)
-                    .where(PaymentModel.order_id == order_id)
+                    .where(PaymentModel.order_id == order_id, active_payment())
                     .order_by(PaymentModel.recorded_at)
                 )
             ).all()
@@ -109,24 +112,38 @@ class SqlAlchemyCollectionRepository:
             (
                 await self._session.scalars(
                     select(OrderModel)
-                    .where(OrderModel.table_account_id == target.table_account_id)
+                    .where(
+                        OrderModel.table_account_id == target.table_account_id,
+                        OrderModel.status.notin_(["REJECTED", "CANCELLED"]),
+                    )
                     .order_by(OrderModel.created_at, OrderModel.id)
                 )
             ).all()
         )
         order_ids = [order.id for order in orders]
-        all_payments = list(await self._session.scalars(
-            select(PaymentModel).where(or_(
-                PaymentModel.order_id.in_(order_ids),
-                PaymentModel.table_account_id == target.table_account_id,
-            )).order_by(PaymentModel.recorded_at, PaymentModel.id)
-        ))
+        all_payments = list(
+            await self._session.scalars(
+                select(PaymentModel)
+                .where(
+                    active_payment(),
+                    or_(
+                        PaymentModel.order_id.in_(order_ids),
+                        PaymentModel.table_account_id == target.table_account_id,
+                    ),
+                )
+                .order_by(PaymentModel.recorded_at, PaymentModel.id)
+            )
+        )
         _, allocated = await allocate_order_payments(self._session, orders, all_payments)
         return [
             CollectionPayment(
-                id=payment.id, order_id=order_id, amount=amount,
-                method_code=payment.method_code, reference_code=payment.reference_code,
-                recorded_by_user_id=payment.recorded_by_user_id, recorded_at=payment.recorded_at,
+                id=payment.id,
+                order_id=order_id,
+                amount=amount,
+                method_code=payment.method_code,
+                reference_code=payment.reference_code,
+                recorded_by_user_id=payment.recorded_by_user_id,
+                recorded_at=payment.recorded_at,
             )
             for payment, amount in allocated.get(order_id, [])
         ]
@@ -158,6 +175,7 @@ class SqlAlchemyCollectionRepository:
         payment = PaymentModel(
             order_id=order_id,
             kind="COLLECTION",
+            recorded_at=func.clock_timestamp(),
             cash_shift_id=(await require_open_shift(self._session)).id,
             amount=amount,
             method_code=method_code,

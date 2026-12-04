@@ -41,7 +41,9 @@ class Modalities(BaseModel):
 
 
 @router.get("/settings/{section}")
-async def read_business_setting(section: Section, actor: AdminPrincipal, session: DatabaseSession) -> dict:
+async def read_business_setting(
+    section: Section, actor: AdminPrincipal, session: DatabaseSession
+) -> dict:
     return dict(await get_setting(session, section))
 
 
@@ -51,19 +53,25 @@ async def read_payment_methods(session: DatabaseSession) -> PaymentMethods:
 
 
 @router.put("/settings/restaurant")
-async def put_restaurant(body: RestaurantDetails, actor: AdminPrincipal, session: DatabaseSession) -> RestaurantDetails:
+async def put_restaurant(
+    body: RestaurantDetails, actor: AdminPrincipal, session: DatabaseSession
+) -> RestaurantDetails:
     await _save_setting(session, "restaurant", body)
     return body
 
 
 @router.put("/settings/payment-methods")
-async def put_payment_methods(body: PaymentMethods, actor: AdminPrincipal, session: DatabaseSession) -> PaymentMethods:
+async def put_payment_methods(
+    body: PaymentMethods, actor: AdminPrincipal, session: DatabaseSession
+) -> PaymentMethods:
     await _save_setting(session, "payment-methods", body)
     return body
 
 
 @router.put("/settings/modalities")
-async def put_modalities(body: Modalities, actor: AdminPrincipal, session: DatabaseSession) -> Modalities:
+async def put_modalities(
+    body: Modalities, actor: AdminPrincipal, session: DatabaseSession
+) -> Modalities:
     await _save_setting(session, "modalities", body)
     return body
 
@@ -73,13 +81,15 @@ async def _save_setting(session: DatabaseSession, section: Section, body: BaseMo
     if "enabled" in configuration:
         configuration["enabled"].sort()
     await session.execute(
-        update(RestaurantSetting).where(RestaurantSetting.section == section).values(configuration=configuration)
+        update(RestaurantSetting)
+        .where(RestaurantSetting.section == section)
+        .values(configuration=configuration)
     )
 
 
 class WorkShift(Base):
     __tablename__ = "staff_work_shifts"
-    __table_args__ = {"schema": "public"}
+    __table_args__ = {"schema": "public"}  # noqa: RUF012
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=text("gen_random_uuid()"))
     user_id: Mapped[UUID] = mapped_column(ForeignKey("public.users.id", ondelete="RESTRICT"))
@@ -100,23 +110,30 @@ class WorkShiftResponse(WorkShiftInput):
 
 @router.get("/work-shifts")
 async def list_work_shifts(
-    actor: AdminPrincipal, session: DatabaseSession,
+    actor: AdminPrincipal,
+    session: DatabaseSession,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     from_at: AwareDatetime | None = None,
     until_at: AwareDatetime | None = None,
 ) -> list[WorkShiftResponse]:
-    statement = select(WorkShift, UserModel.display_name).join(UserModel, UserModel.id == WorkShift.user_id)
+    statement = select(WorkShift, UserModel.display_name).join(
+        UserModel, UserModel.id == WorkShift.user_id
+    )
     if from_at is not None:
         statement = statement.where(WorkShift.ends_at > from_at)
     if until_at is not None:
         statement = statement.where(WorkShift.starts_at < until_at)
-    rows = await session.execute(statement.order_by(WorkShift.starts_at.desc(), WorkShift.id).offset(offset).limit(limit))
+    rows = await session.execute(
+        statement.order_by(WorkShift.starts_at.desc(), WorkShift.id).offset(offset).limit(limit)
+    )
     return [_work_shift(shift, name) for shift, name in rows]
 
 
 @router.post("/work-shifts", status_code=201)
-async def create_work_shift(body: WorkShiftInput, actor: AdminPrincipal, session: DatabaseSession) -> WorkShiftResponse:
+async def create_work_shift(
+    body: WorkShiftInput, actor: AdminPrincipal, session: DatabaseSession
+) -> WorkShiftResponse:
     return await _save_work_shift(session, body)
 
 
@@ -133,19 +150,26 @@ async def _save_work_shift(
     if not timedelta(0) < body.ends_at - body.starts_at <= timedelta(days=1):
         raise HTTPException(422, "La jornada debe durar más de cero y hasta 24 horas")
     await session.execute(text("SELECT pg_advisory_xact_lock(101, 1)"))
-    name = await session.scalar(select(UserModel.display_name).where(
-        UserModel.id == body.user_id, UserModel.is_active.is_(True),
-        select(UserRoleModel.user_id).where(
-            UserRoleModel.user_id == body.user_id, UserRoleModel.role_code != "CUSTOMER",
-        ).exists(),
-    ))
+    name = await session.scalar(
+        select(UserModel.display_name).where(
+            UserModel.id == body.user_id,
+            UserModel.is_active.is_(True),
+            select(UserRoleModel.user_id)
+            .where(
+                UserRoleModel.user_id == body.user_id,
+                UserRoleModel.role_code != "CUSTOMER",
+            )
+            .exists(),
+        )
+    )
     if name is None:
         raise HTTPException(422, "Selecciona un colaborador activo")
     shift = await session.get(WorkShift, shift_id) if shift_id else WorkShift()
     if shift is None:
         raise HTTPException(404, "No se encontró el turno")
     overlap = select(WorkShift.id).where(
-        WorkShift.user_id == body.user_id, WorkShift.starts_at < body.ends_at,
+        WorkShift.user_id == body.user_id,
+        WorkShift.starts_at < body.ends_at,
         WorkShift.ends_at > body.starts_at,
     )
     if shift_id:
@@ -162,6 +186,9 @@ async def _save_work_shift(
 
 def _work_shift(shift: WorkShift, name: str) -> WorkShiftResponse:
     return WorkShiftResponse(
-        id=shift.id, user_id=shift.user_id, starts_at=shift.starts_at,
-        ends_at=shift.ends_at, collaborator=name,
+        id=shift.id,
+        user_id=shift.user_id,
+        starts_at=shift.starts_at,
+        ends_at=shift.ends_at,
+        collaborator=name,
     )

@@ -5,7 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import text, case, func, or_, select
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from restaurant_app.modules.administration.settings import enabled_staff_payment_methods
@@ -16,9 +16,14 @@ from restaurant_app.modules.m03_tables.adapters.outbound.models import (
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItemModel, OrderModel
 from restaurant_app.modules.m05_kitchen.adapters.outbound.models import KitchenTicketModel
 from restaurant_app.modules.m06_payments.adapters.outbound.cash_shifts import require_open_shift
-from restaurant_app.modules.m06_payments.adapters.outbound.models import PaymentModel, TablePaymentAllocation
-from restaurant_app.modules.m06_payments.adapters.outbound.order_allocations import allocate_order_payments
-from restaurant_app.modules.m07_fulfillment.adapters.outbound.models import FulfillmentModel
+from restaurant_app.modules.m06_payments.adapters.outbound.models import (
+    PaymentModel,
+    TablePaymentAllocation,
+)
+from restaurant_app.modules.m06_payments.adapters.outbound.order_allocations import (
+    allocate_order_payments,
+)
+from restaurant_app.modules.m06_payments.adapters.outbound.valid_payments import active_payment
 from restaurant_app.modules.m06_payments.domain.entities import (
     TableAccountChargeState,
     TableAccountLine,
@@ -30,6 +35,7 @@ from restaurant_app.modules.m06_payments.domain.errors import (
     PaymentConflictError,
     PaymentNotFoundError,
 )
+from restaurant_app.modules.m07_fulfillment.adapters.outbound.models import FulfillmentModel
 from restaurant_app.shared.adapters.outbound.models import IdempotencyRequestModel
 
 
@@ -108,7 +114,9 @@ class SqlAlchemyTableAccountRepository:
 
     async def open_account_state(self, table_id: UUID) -> TableAccountChargeState:
         await self._session.scalar(
-            select(RestaurantTableModel.id).where(RestaurantTableModel.id == table_id).with_for_update()
+            select(RestaurantTableModel.id)
+            .where(RestaurantTableModel.id == table_id)
+            .with_for_update()
         )
         account = await self.get_account_for_table(table_id, open_only=True, lock=True)
         if account is None:
@@ -117,7 +125,10 @@ class SqlAlchemyTableAccountRepository:
             (
                 await self._session.scalars(
                     select(OrderModel)
-                    .where(OrderModel.table_account_id == account.id)
+                    .where(
+                        OrderModel.table_account_id == account.id,
+                        OrderModel.status.notin_(["REJECTED", "CANCELLED"]),
+                    )
                     .order_by(OrderModel.created_at, OrderModel.id)
                     .with_for_update()
                 )
@@ -130,10 +141,11 @@ class SqlAlchemyTableAccountRepository:
             str(
                 await self._session.scalar(
                     select(func.coalesce(func.sum(PaymentModel.amount), 0)).where(
+                        active_payment(),
                         or_(
                             PaymentModel.table_account_id == account.id,
                             PaymentModel.order_id.in_([order.id for order in orders]),
-                        )
+                        ),
                     )
                 )
             )
@@ -200,6 +212,7 @@ class SqlAlchemyTableAccountRepository:
             PaymentModel(
                 table_account_id=account_id,
                 kind="COLLECTION",
+                recorded_at=func.clock_timestamp(),
                 allocation_request_id=request.id if allocate_to_items else allocation_request_id,
                 cash_shift_id=(await require_open_shift(self._session)).id,
                 amount=amount,
@@ -275,7 +288,10 @@ class SqlAlchemyTableAccountRepository:
             (
                 await self._session.scalars(
                     select(OrderModel)
-                    .where(OrderModel.table_account_id == account.id)
+                    .where(
+                        OrderModel.table_account_id == account.id,
+                        OrderModel.status.notin_(["REJECTED", "CANCELLED"]),
+                    )
                     .order_by(OrderModel.created_at, OrderModel.id)
                 )
             ).all()
@@ -294,13 +310,29 @@ class SqlAlchemyTableAccountRepository:
             if order_ids
             else []
         )
-        allocated = dict(
-            (await self._session.execute(
-                select(TablePaymentAllocation.item_id, func.sum(TablePaymentAllocation.quantity))
-                .where(TablePaymentAllocation.item_id.in_([line.id for line in line_models]))
-                .group_by(TablePaymentAllocation.item_id)
-            )).tuples().all()
-        ) if line_models else {}
+        allocated = (
+            dict(
+                (
+                    await self._session.execute(
+                        select(
+                            TablePaymentAllocation.item_id,
+                            func.sum(TablePaymentAllocation.quantity),
+                        )
+                        .join(
+                            PaymentModel,
+                            PaymentModel.operation_request_id == TablePaymentAllocation.request_id,
+                        )
+                        .where(
+                            TablePaymentAllocation.item_id.in_([line.id for line in line_models]),
+                            active_payment(),
+                        )
+                        .group_by(TablePaymentAllocation.item_id)
+                    )
+                ).all()
+            )
+            if line_models
+            else {}
+        )
         allocated_total = sum(
             (line.unit_price_snapshot * allocated.get(line.id, 0) for line in line_models),
             Decimal("0.00"),
@@ -325,7 +357,7 @@ class SqlAlchemyTableAccountRepository:
             (
                 await self._session.scalars(
                     select(PaymentModel)
-                    .where(payment_predicate)
+                    .where(payment_predicate, active_payment())
                     .order_by(PaymentModel.recorded_at, PaymentModel.id)
                 )
             ).all()
@@ -362,8 +394,17 @@ class SqlAlchemyTableAccountRepository:
                 lines=tuple(lines_by_order[order.id]),
                 kitchen_status=kitchen_by_order.get(order.id),
                 fulfillment_kind=fulfillment_by_order.get(order.id),
+                preferred_payment_method=order.preferred_payment_method,
             )
             for order in orders
+        )
+        preferred_payment_method = next(
+            (
+                order.preferred_payment_method
+                for order in reversed(orders)
+                if order.preferred_payment_method is not None
+            ),
+            None,
         )
         payments = tuple(
             TableAccountPayment(
@@ -400,4 +441,5 @@ class SqlAlchemyTableAccountRepository:
             orders=order_views,
             payments=payments,
             supports_item_selection=account.status == "OPEN" and allocated_total == paid,
+            preferred_payment_method=preferred_payment_method,
         )

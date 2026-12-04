@@ -47,6 +47,12 @@ from restaurant_app.modules.m06_payments.adapters.inbound.http import (
     table_accounts_router,
 )
 from restaurant_app.modules.m06_payments.adapters.inbound.http import router as advance_router
+from restaurant_app.modules.m06_payments.adapters.inbound.http.cash_routes import (
+    router as cash_router,
+)
+from restaurant_app.modules.m06_payments.adapters.inbound.http.void_routes import (
+    router as void_router,
+)
 from restaurant_app.modules.m07_fulfillment.adapters.inbound.http import (
     install_fulfillment_error_handlers,
 )
@@ -55,9 +61,6 @@ from restaurant_app.modules.m07_fulfillment.adapters.inbound.http import (
 )
 from restaurant_app.modules.m07_fulfillment.adapters.inbound.http.delivery_routes import (
     delivery_router,
-)
-from restaurant_app.modules.m06_payments.adapters.inbound.http.cash_routes import (
-    router as cash_router,
 )
 from restaurant_app.modules.reports import reports_router
 
@@ -140,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(advance_router, prefix=app_settings.api_v1_prefix)
     application.include_router(collection_router, prefix=app_settings.api_v1_prefix)
     application.include_router(cash_router, prefix=app_settings.api_v1_prefix)
+    application.include_router(void_router, prefix=app_settings.api_v1_prefix)
     application.include_router(payments_router, prefix=app_settings.api_v1_prefix)
     application.include_router(table_accounts_router, prefix=app_settings.api_v1_prefix)
     application.include_router(reports_router, prefix=app_settings.api_v1_prefix)

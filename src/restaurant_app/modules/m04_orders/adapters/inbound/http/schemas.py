@@ -35,6 +35,7 @@ class OrderCreateRequest(StrictRequest):
     delivery_address: str | None = Field(default=None, min_length=1, max_length=1000)
     contact_name: str | None = Field(default=None, min_length=1, max_length=120)
     contact_phone: str | None = Field(default=None, min_length=1, max_length=30)
+    preferred_payment_method: str | None = Field(default=None, min_length=1, max_length=16)
 
 
 class ManualOrderCreateRequest(OrderCreateRequest):
@@ -82,6 +83,7 @@ class OrderResponse(BaseModel):
     delivery_address: str | None
     contact_name: str | None
     contact_phone: str | None
+    preferred_payment_method: str | None = None
     total_amount: Decimal
     lines: list[OrderLineResponse]
     created_at: datetime
@@ -101,6 +103,7 @@ class OrderResponse(BaseModel):
             delivery_address=order.delivery_address,
             contact_name=order.contact_name,
             contact_phone=order.contact_phone,
+            preferred_payment_method=order.preferred_payment_method,
             total_amount=order.total_amount,
             lines=[OrderLineResponse.from_domain(line) for line in order.lines],
             created_at=order.created_at,

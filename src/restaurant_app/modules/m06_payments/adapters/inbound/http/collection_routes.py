@@ -2,17 +2,20 @@
 
 from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import or_, select
 
 from restaurant_app.core.dependencies import DatabaseSession
-from restaurant_app.modules.m01_access.public import CurrentPrincipal
 from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel
-from restaurant_app.modules.m03_tables.adapters.outbound.models import RestaurantTableModel, TableAccountModel
+from restaurant_app.modules.m01_access.public import CurrentPrincipal
+from restaurant_app.modules.m03_tables.adapters.outbound.models import (
+    RestaurantTableModel,
+    TableAccountModel,
+)
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderModel
 from restaurant_app.modules.m06_payments.adapters.inbound.http.dependencies import (
     Cashier,
@@ -27,9 +30,17 @@ from restaurant_app.modules.m06_payments.adapters.inbound.http.schemas import (
     TableAccountSummaryResponse,
     TableCheckoutRequest,
 )
-from restaurant_app.modules.m06_payments.adapters.outbound.models import PaymentModel
-from restaurant_app.modules.m06_payments.adapters.outbound.table_account_repository import SqlAlchemyTableAccountRepository
-from restaurant_app.modules.m06_payments.application.use_cases.record_table_account_payment.checkout import RecordTableCheckout
+from restaurant_app.modules.m06_payments.adapters.outbound.models import (
+    CashShiftModel,
+    PaymentModel,
+    PaymentVoidModel,
+)
+from restaurant_app.modules.m06_payments.adapters.outbound.table_account_repository import (
+    SqlAlchemyTableAccountRepository,
+)
+from restaurant_app.modules.m06_payments.application.use_cases.record_table_account_payment.checkout import (
+    RecordTableCheckout,
+)
 from restaurant_app.modules.m06_payments.domain.errors import InvalidPaymentRequestError
 
 collection_router = APIRouter(prefix="/orders", tags=["M06 cashier"])
@@ -53,6 +64,9 @@ class PaymentRecordResponse(BaseModel):
     cashier_name: str | None = None
     table_code: str | None = None
     cash_shift_id: UUID | None = None
+    is_void: bool = False
+    void_reason: str | None = None
+    can_void: bool = False
 
 
 @payments_router.get("", response_model=list[PaymentRecordResponse])
@@ -66,35 +80,67 @@ async def list_all_payments(
     method: Literal["EFECTIVO", "YAPE", "PLIN", "TARJETA"] | None = None,
     kind: Literal["ADVANCE", "COLLECTION"] | None = None,
     resource_id: UUID | None = None,
+    is_void: bool | None = None,
+    cash_shift_id: UUID | None = None,
 ) -> list[PaymentRecordResponse]:
     """Page and filter immutable collection records, including historical advances."""
     if (since and until and until < since) or until == date.max:
         raise HTTPException(422, "El periodo indicado es inválido")
     lima = ZoneInfo("America/Lima")
     statement = (
-        select(PaymentModel, UserModel.display_name, RestaurantTableModel.code)
+        select(
+            PaymentModel,
+            UserModel.display_name,
+            RestaurantTableModel.code,
+            PaymentVoidModel.reason,
+            CashShiftModel.closed_at,
+            OrderModel.status,
+            TableAccountModel.status,
+        )
         .join(UserModel, UserModel.id == PaymentModel.recorded_by_user_id)
         .outerjoin(OrderModel, OrderModel.id == PaymentModel.order_id)
         .outerjoin(TableAccountModel, TableAccountModel.id == PaymentModel.table_account_id)
-        .outerjoin(RestaurantTableModel, or_(
-            RestaurantTableModel.id == OrderModel.table_id,
-            RestaurantTableModel.id == TableAccountModel.table_id,
-        ))
-        .order_by(PaymentModel.recorded_at.desc(), PaymentModel.id.desc()).limit(limit).offset(offset)
+        .outerjoin(
+            RestaurantTableModel,
+            or_(
+                RestaurantTableModel.id == OrderModel.table_id,
+                RestaurantTableModel.id == TableAccountModel.table_id,
+            ),
+        )
+        .outerjoin(CashShiftModel, CashShiftModel.id == PaymentModel.cash_shift_id)
+        .outerjoin(PaymentVoidModel, PaymentVoidModel.payment_id == PaymentModel.id)
+        .order_by(PaymentModel.recorded_at.desc(), PaymentModel.id.desc())
+        .limit(limit)
+        .offset(offset)
     )
     if since:
-        statement = statement.where(PaymentModel.recorded_at >= datetime.combine(since, time.min, lima))
+        statement = statement.where(
+            PaymentModel.recorded_at >= datetime.combine(since, time.min, lima)
+        )
     if until:
-        statement = statement.where(PaymentModel.recorded_at < datetime.combine(until + timedelta(days=1), time.min, lima))
+        statement = statement.where(
+            PaymentModel.recorded_at < datetime.combine(until + timedelta(days=1), time.min, lima)
+        )
     if method:
         statement = statement.where(PaymentModel.method_code == method)
     if kind:
         statement = statement.where(PaymentModel.kind == kind)
+    if is_void is not None:
+        statement = statement.where(
+            PaymentVoidModel.payment_id.is_not(None)
+            if is_void
+            else PaymentVoidModel.payment_id.is_(None)
+        )
+    if cash_shift_id:
+        statement = statement.where(PaymentModel.cash_shift_id == cash_shift_id)
     if resource_id:
-        statement = statement.where(or_(
-            PaymentModel.id == resource_id, PaymentModel.order_id == resource_id,
-            PaymentModel.table_account_id == resource_id,
-        ))
+        statement = statement.where(
+            or_(
+                PaymentModel.id == resource_id,
+                PaymentModel.order_id == resource_id,
+                PaymentModel.table_account_id == resource_id,
+            )
+        )
     models = (await session.execute(statement)).all()
     return [
         PaymentRecordResponse(
@@ -107,9 +153,21 @@ async def list_all_payments(
             reference_code=m.reference_code,
             recorded_by_user_id=str(m.recorded_by_user_id),
             recorded_at=m.recorded_at.isoformat(),
-            cashier_name=cashier_name, table_code=table_code, cash_shift_id=m.cash_shift_id,
+            cashier_name=cashier_name,
+            table_code=table_code,
+            cash_shift_id=m.cash_shift_id,
+            is_void=void_reason is not None,
+            void_reason=void_reason,
+            can_void=(
+                actor.is_super_admin
+                and m.kind == "COLLECTION"
+                and void_reason is None
+                and m.cash_shift_id is not None
+                and shift_closed is None
+                and (order_status == "CONFIRMED" or account_status == "OPEN")
+            ),
         )
-        for m, cashier_name, table_code in models
+        for m, cashier_name, table_code, void_reason, shift_closed, order_status, account_status in models
     ]
 
 
@@ -186,16 +244,24 @@ async def record_table_account_payment(
     return TableAccountSummaryResponse.from_domain(summary)
 
 
-@table_accounts_router.post("/{table_id}/account/checkout", response_model=TableAccountSummaryResponse)
+@table_accounts_router.post(
+    "/{table_id}/account/checkout", response_model=TableAccountSummaryResponse
+)
 async def checkout_table_account(
-    table_id: UUID, body: TableCheckoutRequest, request_key: RequestKey,
-    actor: Cashier, session: DatabaseSession,
+    table_id: UUID,
+    body: TableCheckoutRequest,
+    request_key: RequestKey,
+    actor: Cashier,
+    session: DatabaseSession,
 ) -> TableAccountSummaryResponse:
     quantities = {item.item_id: item.quantity for item in body.items}
     if len(quantities) != len(body.items):
         raise InvalidPaymentRequestError("Cada producto debe aparecer una sola vez por línea")
     result = await RecordTableCheckout(SqlAlchemyTableAccountRepository(session))(
-        actor=actor, table_id=table_id, account_id=body.account_id, key=request_key,
+        actor=actor,
+        table_id=table_id,
+        account_id=body.account_id,
+        key=request_key,
         legs=tuple((p.amount, p.method_code, p.reference_code) for p in body.payments),
         items=quantities,
     )

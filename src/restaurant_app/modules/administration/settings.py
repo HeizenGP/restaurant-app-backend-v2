@@ -13,7 +13,7 @@ from restaurant_app.core.database import Base
 
 class RestaurantSetting(Base):
     __tablename__ = "restaurant_settings"
-    __table_args__ = {"schema": "public"}
+    __table_args__ = {"schema": "public"}  # noqa: RUF012
 
     section: Mapped[str] = mapped_column(String(32), primary_key=True)
     configuration: Mapped[dict[str, Any]] = mapped_column(JSONB)

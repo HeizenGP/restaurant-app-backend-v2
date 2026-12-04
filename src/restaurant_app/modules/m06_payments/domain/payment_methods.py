@@ -19,14 +19,10 @@ def validate_collection_method(
             raise InvalidPaymentRequestError("EFECTIVO does not accept reference_code")
         return method, None
     if reference_code is None:
-        raise InvalidPaymentRequestError("This method requires reference_code")
-    if method in {"YAPE", "PLIN"}:
-        if re.fullmatch(r"9[0-9]{8}", reference_code) is None:
-            raise InvalidPaymentRequestError(
-                "YAPE and PLIN require a 9-digit cellphone beginning with 9"
-            )
-    elif re.fullmatch(r"[0-9]{9}", reference_code) is None:
+        raise InvalidPaymentRequestError("Este método requiere código de operación")
+    code = reference_code.strip()
+    if re.fullmatch(r"[A-Za-z0-9-]{4,12}", code) is None:
         raise InvalidPaymentRequestError(
-            "TARJETA requires a simulated 9-digit operation reference, not a card number"
+            f"{method} requiere un código de operación válido (4 a 12 caracteres alfanuméricos)"
         )
-    return method, reference_code
+    return method, code

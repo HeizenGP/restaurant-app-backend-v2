@@ -27,11 +27,19 @@ class SqlAlchemyKitchenRepository:
         )
 
     async def list_tickets(self) -> list[KitchenTicket]:
+        from restaurant_app.modules.m07_fulfillment.adapters.outbound.models import (
+            FulfillmentModel,
+        )
+
         models = (
             await self._session.scalars(
-                select(KitchenTicketModel).order_by(
-                    KitchenTicketModel.created_at, KitchenTicketModel.id
+                select(KitchenTicketModel)
+                .where(
+                    ~select(FulfillmentModel.order_id)
+                    .where(FulfillmentModel.order_id == KitchenTicketModel.order_id)
+                    .exists()
                 )
+                .order_by(KitchenTicketModel.created_at, KitchenTicketModel.id)
             )
         ).all()
         return [self._ticket(model) for model in models]

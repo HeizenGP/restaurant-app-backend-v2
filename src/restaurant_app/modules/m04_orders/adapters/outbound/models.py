@@ -68,6 +68,11 @@ class OrderModel(Base):
             "(closed_by_user_id IS NULL) = (closed_at IS NULL)",
             name="ck_orders_closed_pair",
         ),
+        CheckConstraint(
+            "preferred_payment_method IS NULL "
+            "OR preferred_payment_method IN ('EFECTIVO', 'YAPE', 'PLIN', 'TARJETA', 'MIXTO')",
+            name="ck_orders_preferred_payment_method",
+        ),
         {"schema": "public"},
     )
 
@@ -107,6 +112,7 @@ class OrderModel(Base):
     delivery_address: Mapped[str | None] = mapped_column(Text, nullable=True)
     contact_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     contact_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    preferred_payment_method: Mapped[str | None] = mapped_column(String(16), nullable=True)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(

@@ -66,6 +66,7 @@ async def test_cashier_records_partial_and_final_amount_without_overpayment() ->
     cashier = principal(RoleCode.CASHIER)
     record = order(owner)
     orders, payments, handovers = ports(record, Decimal("5.01"))
+    handovers.has_handover.return_value = True
     handler = RecordCollection(orders, payments, handovers)
     result = await handler(
         actor=cashier,

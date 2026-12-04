@@ -7,6 +7,12 @@ import restaurant_app.db_models  # noqa: F401  # register mappings
 from restaurant_app.core.database import Base
 
 EXPECTED_COLUMNS = {
+    "public.payment_voids": {"payment_id", "actor_id", "recorded_at", "reason"},
+    "public.cash_shifts": {"id", "opened_at", "opened_by_id", "initial_amount", "opening_notes", "closed_at", "closed_by_id", "counted_cash", "closing_notes"},
+    "public.admin_audit_events": {"id", "recorded_at", "actor_id", "resource", "resource_id", "action", "outcome", "before", "after"},
+    "public.staff_work_shifts": {"id", "user_id", "starts_at", "ends_at"},
+    "public.restaurant_settings": {"section", "configuration"},
+    "public.table_payment_allocations": {"request_id", "item_id", "quantity"},
     "public.users": {
         "id",
         "display_name",
@@ -54,13 +60,14 @@ EXPECTED_COLUMNS = {
         "created_at",
         "updated_at",
     },
-    "public.categories": {"id", "name"},
+    "public.categories": {"id", "name", "is_active", "sort_order"},
     "public.products": {
         "id",
         "category_id",
         "name",
         "price",
         "stock_qty",
+        "minimum_stock",
         "is_available",
         "image_url",
         "description",
@@ -98,6 +105,7 @@ EXPECTED_COLUMNS = {
         "delivery_address",
         "contact_name",
         "contact_phone",
+        "preferred_payment_method",
         "total_amount",
         "version",
         "created_at",
@@ -122,6 +130,7 @@ EXPECTED_COLUMNS = {
         "product_id",
         "kind",
         "quantity_delta",
+        "reason",
         "order_item_id",
         "actor_user_id",
         "recorded_at",
@@ -150,6 +159,8 @@ EXPECTED_COLUMNS = {
         "completed_at",
     },
     "public.payments": {
+        "cash_shift_id",
+        "allocation_request_id",
         "id",
         "order_id",
         "table_account_id",

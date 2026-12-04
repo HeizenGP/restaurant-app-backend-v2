@@ -136,6 +136,7 @@ class TableAccountOrderResponse(BaseModel):
     status: str
     kitchen_status: str | None = None
     fulfillment_kind: str | None = None
+    preferred_payment_method: str | None = None
     total_amount: Decimal
     paid_amount: Decimal
     balance: Decimal
@@ -174,6 +175,7 @@ class TableAccountSummaryResponse(BaseModel):
     orders: list[TableAccountOrderResponse]
     payments: list[TableAccountPaymentResponse]
     supports_item_selection: bool
+    preferred_payment_method: str | None = None
 
     @classmethod
     def from_domain(cls, summary: TableAccountSummary) -> Self:
@@ -191,12 +193,14 @@ class TableAccountSummaryResponse(BaseModel):
             paid_amount=summary.paid_amount,
             balance=summary.balance,
             supports_item_selection=summary.supports_item_selection,
+            preferred_payment_method=summary.preferred_payment_method,
             orders=[
                 TableAccountOrderResponse(
                     id=order.id,
                     status=order.status,
                     kitchen_status=order.kitchen_status,
                     fulfillment_kind=order.fulfillment_kind,
+                    preferred_payment_method=order.preferred_payment_method,
                     total_amount=order.total_amount,
                     paid_amount=order.paid_amount,
                     balance=order.balance,

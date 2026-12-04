@@ -26,12 +26,12 @@ from restaurant_app.modules.m07_fulfillment.domain.entities import FulfillmentKi
 
 
 async def require_service_waiter(actor: CurrentPrincipal) -> Principal:
-    AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN)(actor)
+    AuthorizeRoles(RoleCode.WAITER, RoleCode.ADMIN, RoleCode.KITCHEN)(actor)
     return actor
 
 
 async def require_fulfillment_admin(actor: CurrentPrincipal) -> Principal:
-    AuthorizeRoles(RoleCode.ADMIN)(actor)
+    AuthorizeRoles(RoleCode.ADMIN, RoleCode.KITCHEN)(actor)
     return actor
 
 
@@ -43,9 +43,9 @@ def record_fulfillment_handler(
     session: AsyncSession, *, kind: FulfillmentKind
 ) -> RecordFulfillment:
     modality, role = {
-        FulfillmentKind.SERVED: ("LOCAL", (RoleCode.WAITER, RoleCode.ADMIN)),
-        FulfillmentKind.PICKED_UP: ("PICKUP", RoleCode.ADMIN),
-        FulfillmentKind.DELIVERED: ("DELIVERY", RoleCode.ADMIN),
+        FulfillmentKind.SERVED: ("LOCAL", (RoleCode.WAITER, RoleCode.ADMIN, RoleCode.KITCHEN)),
+        FulfillmentKind.PICKED_UP: ("PICKUP", (RoleCode.ADMIN, RoleCode.KITCHEN)),
+        FulfillmentKind.DELIVERED: ("DELIVERY", (RoleCode.ADMIN, RoleCode.KITCHEN)),
     }[kind]
     return RecordFulfillment(
         SqlAlchemyFulfillmentOrderReader(session),

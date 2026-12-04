@@ -241,12 +241,44 @@ class SqlAlchemyFulfillmentOrderReader:
         return await self.get_order(order_id)
 
     async def close_order(self, order_id: UUID, *, actor_id: UUID) -> OrderForFulfillment:
+        from restaurant_app.modules.m03_tables.adapters.outbound.models import (
+            RestaurantTableModel,
+            TableAccountModel,
+        )
+
         order = await self._session.get(OrderModel, order_id)
         assert order is not None
+        now = func.clock_timestamp()
         order.status = "CLOSED"
         order.closed_by_user_id = actor_id
-        order.closed_at = func.clock_timestamp()
+        order.closed_at = now
         order.version += 1
         await self._session.flush()
+
+        if order.modality == "LOCAL" and order.table_id is not None:
+            remaining_active = await self._session.scalar(
+                select(func.count())
+                .select_from(OrderModel)
+                .where(
+                    OrderModel.table_id == order.table_id,
+                    OrderModel.id != order_id,
+                    OrderModel.status.in_(["REQUESTED", "APPROVED", "CONFIRMED"]),
+                )
+            )
+            if not remaining_active:
+                if order.table_account_id is not None:
+                    account = await self._session.get(TableAccountModel, order.table_account_id)
+                    if account is not None and account.status == "OPEN":
+                        account.status = "PAID"
+                        account.closed_at = now
+                        account.closed_by_user_id = actor_id
+                table = await self._session.get(RestaurantTableModel, order.table_id)
+                if table is not None and table.is_occupied:
+                    table.is_occupied = False
+                    table.occupancy_started_at = None
+                    table.updated_at = now
+                    table.updated_by_user_id = actor_id
+                await self._session.flush()
+
         await self._session.refresh(order)
         return self._snapshot(order)

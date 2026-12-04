@@ -20,6 +20,7 @@ from restaurant_app.modules.m03_tables.domain.errors import (
 )
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderModel
 from restaurant_app.modules.m06_payments.adapters.outbound.models import PaymentModel
+from restaurant_app.modules.m06_payments.adapters.outbound.valid_payments import active_payment
 
 
 class SqlAlchemyTableRepository:
@@ -134,7 +135,9 @@ class SqlAlchemyTableRepository:
                 )
                 for open_account in open_accounts:
                     account_total = await self._session.scalar(
-                        select(func.coalesce(func.sum(OrderModel.total_amount), Decimal("0"))).where(
+                        select(
+                            func.coalesce(func.sum(OrderModel.total_amount), Decimal("0"))
+                        ).where(
                             OrderModel.table_account_id == open_account.id,
                             OrderModel.status.notin_(["REJECTED", "CANCELLED"]),
                         )
@@ -144,8 +147,9 @@ class SqlAlchemyTableRepository:
                         .select_from(PaymentModel)
                         .outerjoin(OrderModel, OrderModel.id == PaymentModel.order_id)
                         .where(
+                            active_payment(),
                             (PaymentModel.table_account_id == open_account.id)
-                            | (OrderModel.table_account_id == open_account.id)
+                            | (OrderModel.table_account_id == open_account.id),
                         )
                     )
                     total = Decimal(str(account_total or 0))
@@ -176,7 +180,9 @@ class SqlAlchemyTableRepository:
                     select(
                         OrderModel.id,
                         OrderModel.total_amount,
-                        func.coalesce(func.sum(PaymentModel.amount), Decimal("0")).label("paid"),
+                        func.coalesce(
+                            func.sum(PaymentModel.amount).filter(active_payment()), Decimal("0")
+                        ).label("paid"),
                     )
                     .outerjoin(PaymentModel, PaymentModel.order_id == OrderModel.id)
                     .where(

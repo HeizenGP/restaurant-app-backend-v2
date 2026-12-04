@@ -18,6 +18,8 @@ from tests.integration.test_m04_confirm_order import (
     app_order_payload,
     async_clients,
     bearer,
+    open_register,
+    prepare_order,
     product,
     table,
     wait_for_lock_waiters,
@@ -34,12 +36,14 @@ async def test_local_cashier_partial_final_replay_permissions_and_balance(
     product_id = await product(database, price="10.00", stock=3)
     table_id = await table(database)
     _, waiter_email = await actor(database, "WAITER")
+    _, cook_email = await actor(database, "KITCHEN")
     cashier_id, cashier_email = await actor(database, "CASHIER")
     _, admin_email = await actor(database, "ADMIN")
     _, super_email = await actor(database, "SUPER_ADMIN")
     with api_client() as client:
         waiter = bearer(client, waiter_email)
         cashier = bearer(client, cashier_email)
+        open_register(client, cashier)
         admin = bearer(client, admin_email)
         super_admin = bearer(client, super_email)
         created = client.post(
@@ -52,6 +56,7 @@ async def test_local_cashier_partial_final_replay_permissions_and_balance(
         )
         assert created.status_code == 201, created.text
         order_id = UUID(created.json()["id"])
+        prepare_order(client, bearer(client, cook_email), order_id)
         path = f"/api/v1/orders/{order_id}/payments"
         empty = client.get(path, headers=cashier)
         assert empty.status_code == 200, empty.text
@@ -169,6 +174,7 @@ async def test_remote_exact_final_balance_only_after_recorded_handover(
         customer = bearer(client, customer_email)
         admin = bearer(client, admin_email)
         cashier = bearer(client, cashier_email)
+        open_register(client, cashier)
         created = client.post(
             "/api/v1/orders",
             json=app_order_payload(modality, product_id),
@@ -256,9 +262,11 @@ async def test_two_cashiers_competing_for_balance_do_not_overpay(
     product_id = await product(database, price="10.00", stock=2)
     table_id = await table(database)
     _, waiter_email = await actor(database, "WAITER")
+    _, cook_email = await actor(database, "KITCHEN")
     cashier_emails = [(await actor(database, "CASHIER"))[1] for _ in range(2)]
     with api_client() as client:
         waiter = bearer(client, waiter_email)
+        open_register(client, bearer(client, cashier_emails[0]))
         order_response = client.post(
             "/api/v1/orders/waiter",
             json={
@@ -269,6 +277,7 @@ async def test_two_cashiers_competing_for_balance_do_not_overpay(
         )
         assert order_response.status_code == 201, order_response.text
         order_id = UUID(order_response.json()["id"])
+        prepare_order(client, bearer(client, cook_email), order_id)
     tasks: list[asyncio.Task[httpx.Response]] = []
     async with async_clients() as (first, second):
         clients = (first, second)
@@ -339,9 +348,11 @@ async def test_same_key_concurrent_retry_records_one_collection(
     product_id = await product(database, price="10.00", stock=2)
     table_id = await table(database)
     _, waiter_email = await actor(database, "WAITER")
+    _, cook_email = await actor(database, "KITCHEN")
     cashier_id, cashier_email = await actor(database, "CASHIER")
     with api_client() as client:
         waiter = bearer(client, waiter_email)
+        open_register(client, bearer(client, cashier_email))
         order_response = client.post(
             "/api/v1/orders/waiter",
             json={
@@ -352,6 +363,7 @@ async def test_same_key_concurrent_retry_records_one_collection(
         )
         assert order_response.status_code == 201, order_response.text
         order_id = UUID(order_response.json()["id"])
+        prepare_order(client, bearer(client, cook_email), order_id)
     request_key = f"same-collection-{uuid4()}"
     tasks: list[asyncio.Task[httpx.Response]] = []
     async with async_clients() as (first, second):

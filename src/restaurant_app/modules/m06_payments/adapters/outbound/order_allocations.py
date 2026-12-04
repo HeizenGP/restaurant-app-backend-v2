@@ -9,7 +9,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from restaurant_app.modules.m04_orders.adapters.outbound.models import OrderItemModel, OrderModel
-from restaurant_app.modules.m06_payments.adapters.outbound.models import PaymentModel, TablePaymentAllocation
+from restaurant_app.modules.m06_payments.adapters.outbound.models import (
+    PaymentModel,
+    TablePaymentAllocation,
+)
 
 ZERO = Decimal("0.00")
 

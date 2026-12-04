@@ -21,6 +21,12 @@ import pytest_asyncio
 pytestmark = pytest.mark.integration
 
 APP_TABLES = {
+    "payment_voids",
+    "cash_shifts",
+    "admin_audit_events",
+    "staff_work_shifts",
+    "restaurant_settings",
+    "table_payment_allocations",
     "auth_sessions",
     "categories",
     "fulfillments",
@@ -41,6 +47,11 @@ APP_TABLES = {
 }
 
 EXPLICIT_INDEXES = {
+    "ux_cash_shifts_open",
+    "ix_payments_cash_shift",
+    "ix_work_shift_user_start",
+    "ix_admin_audit_resource_id",
+    "ix_payment_allocation_item",
     "ix_idempotency_expiry",
     "ix_kitchen_tickets_status_created",
     "ix_order_items_product",
@@ -68,6 +79,8 @@ EXPLICIT_INDEXES = {
 }
 
 DATABASE_FUNCTIONS = {
+    "kairo_audit_track",
+    "kairo_audit_immutable",
     "check_order_items_total",
     "check_order_stock_movement",
     "enforce_order_item_creation_transaction",
@@ -79,6 +92,9 @@ DATABASE_FUNCTIONS = {
 }
 
 DATABASE_TRIGGERS = {
+    "kairo_void_immutable",
+    "kairo_audit_change",
+    "kairo_audit_immutable",
     "ctr_order_items_total",
     "ctr_orders_items_total",
     "ctr_stock_movement_confirmed",
@@ -119,7 +135,7 @@ MUTABLE_TABLES = (
 )
 
 DISPOSABLE_DATABASE_NAME = re.compile(r"^[a-z0-9][a-z0-9_]*(?:_test|_stage07)$")
-ALEMBIC_HEAD = "20261125_0017"
+ALEMBIC_HEAD = "20261125_0018"
 
 
 def _test_database_target() -> tuple[str, str]:

@@ -55,6 +55,7 @@ class SqlAlchemyOrderRepository:
             delivery_address=model.delivery_address,
             contact_name=model.contact_name,
             contact_phone=model.contact_phone,
+            preferred_payment_method=model.preferred_payment_method,
             total_amount=model.total_amount,
             lines=tuple(
                 OrderLine(
@@ -249,6 +250,7 @@ class SqlAlchemyOrderRepository:
         delivery_address: str | None,
         contact_name: str | None,
         contact_phone: str | None,
+        preferred_payment_method: str | None = None,
         lines: tuple[OrderLine, ...],
     ) -> Order:
         request = IdempotencyRequestModel(
@@ -277,6 +279,7 @@ class SqlAlchemyOrderRepository:
             delivery_address=delivery_address,
             contact_name=contact_name,
             contact_phone=contact_phone,
+            preferred_payment_method=preferred_payment_method,
             total_amount=total,
         )
         self._session.add(model)
