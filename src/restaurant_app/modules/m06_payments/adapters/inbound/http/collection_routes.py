@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Select, case, func, or_, select
@@ -33,6 +33,7 @@ from restaurant_app.modules.m06_payments.adapters.inbound.http.dependencies impo
 from restaurant_app.modules.m06_payments.adapters.inbound.http.schemas import (
     PaymentSummaryResponse,
     RecordCollectionRequest,
+    StaffTableOverviewResponse,
     TableAccountSummaryResponse,
     TableCheckoutRequest,
 )
@@ -43,6 +44,12 @@ from restaurant_app.modules.m06_payments.adapters.outbound.models import (
 )
 from restaurant_app.modules.m06_payments.adapters.outbound.table_account_repository import (
     SqlAlchemyTableAccountRepository,
+)
+from restaurant_app.modules.m06_payments.adapters.outbound.table_overview import (
+    SqlAlchemyTableOverviewReader,
+)
+from restaurant_app.modules.m06_payments.application.use_cases.get_table_account.handler import (
+    ListTableOverviews,
 )
 from restaurant_app.modules.m06_payments.application.use_cases.record_table_account_payment.checkout import (
     RecordTableCheckout,
@@ -342,6 +349,15 @@ async def get_payment_summary(
     """Query the payment history and balance for an order."""
     summary = await get_payment_summary_handler(session)(actor=actor, order_id=order_id)
     return PaymentSummaryResponse.from_domain(summary)
+
+
+@table_accounts_router.get("/staff/overview", response_model=list[StaffTableOverviewResponse])
+async def list_staff_table_overviews(
+    actor: CurrentPrincipal, session: DatabaseSession, response: Response
+) -> list[StaffTableOverviewResponse]:
+    overviews = await ListTableOverviews(SqlAlchemyTableOverviewReader(session))(actor=actor)
+    response.headers["Cache-Control"] = "private, no-store"
+    return [StaffTableOverviewResponse.model_validate(table) for table in overviews]
 
 
 @table_accounts_router.get(

@@ -20,4 +20,5 @@ def advance_summary(order: OrderForAdvance, payment: AdvancePayment | None) -> A
         verified_amount=verified,
         remaining_amount=order.total_amount - verified,
         verified_at=payment.recorded_at if payment is not None else None,
+        settled_to_cash=payment.settled_to_cash if payment is not None else False,
     )

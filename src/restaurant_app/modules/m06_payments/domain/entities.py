@@ -26,6 +26,7 @@ class AdvancePayment:
     amount: Decimal
     recorded_by_user_id: UUID
     recorded_at: datetime
+    settled_to_cash: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +38,7 @@ class AdvanceSummary:
     verified_amount: Decimal
     remaining_amount: Decimal
     verified_at: datetime | None
+    settled_to_cash: bool = False
 
 
 # ---------------------------------------------------------------------------

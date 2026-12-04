@@ -26,6 +26,7 @@ class AdvanceSummaryResponse(BaseModel):
     verified_amount: Decimal
     remaining_amount: Decimal
     verified_at: datetime | None
+    settled_to_cash: bool = False
 
     @classmethod
     def from_domain(cls, summary: AdvanceSummary) -> Self:
@@ -37,7 +38,17 @@ class AdvanceSummaryResponse(BaseModel):
             verified_amount=summary.verified_amount,
             remaining_amount=summary.remaining_amount,
             verified_at=summary.verified_at,
+            settled_to_cash=summary.settled_to_cash,
         )
+
+
+class SettleAdvanceToCashRequest(BaseModel):
+    """Body for POST /orders/{order_id}/advance/settle-to-cash."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    method_code: str = "YAPE"
+    cancel_order: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -245,3 +256,38 @@ class TableCheckoutRequest(BaseModel):
     account_id: UUID
     payments: list[RecordCollectionRequest] = Field(min_length=1, max_length=4)
     items: list[TableCheckoutItem] = Field(default_factory=list, max_length=100)
+
+
+class TableKitchenProductResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    quantity: int
+
+
+class TableKitchenOrderResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    stage: str
+    products: tuple[TableKitchenProductResponse, ...]
+
+
+class TableOverviewFiguresResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    balance: Decimal
+    ready_to_charge: Decimal
+    kitchen_orders: tuple[TableKitchenOrderResponse, ...]
+
+
+class StaffTableOverviewResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    area_label: str | None
+    is_occupied: bool
+    occupancy_started_at: datetime | None
+    updated_at: datetime
+    overview: TableOverviewFiguresResponse

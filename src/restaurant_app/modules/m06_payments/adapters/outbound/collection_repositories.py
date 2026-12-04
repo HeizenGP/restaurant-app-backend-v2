@@ -172,11 +172,12 @@ class SqlAlchemyCollectionRepository:
 
         if method_code not in await enabled_staff_payment_methods(self._session):
             raise PaymentConflictError("El método de pago está deshabilitado")
+        shift = await require_open_shift(self._session)
         payment = PaymentModel(
             order_id=order_id,
             kind="COLLECTION",
             recorded_at=func.clock_timestamp(),
-            cash_shift_id=(await require_open_shift(self._session)).id,
+            cash_shift_id=shift.id,
             amount=amount,
             method_code=method_code,
             reference_code=reference_code,
@@ -187,6 +188,30 @@ class SqlAlchemyCollectionRepository:
         await self._session.flush()
         await self._session.refresh(payment)
         assert payment.order_id is not None
+
+        # Once the order is paid in full, automatically attribute any deferred 50% advance
+        # into the current open cash shift so the register reflects 100% of the order.
+        order_model = await self._session.get(OrderModel, order_id)
+        if order_model is not None and await self.sum_paid(order_id) >= order_model.total_amount:
+            pending_advance = (
+                await self._session.scalars(
+                    select(PaymentModel).where(
+                        PaymentModel.order_id == order_id,
+                        PaymentModel.kind == "ADVANCE",
+                        PaymentModel.cash_shift_id.is_(None),
+                    )
+                )
+            ).one_or_none()
+            if pending_advance is not None:
+                preferred = (order_model.preferred_payment_method or "").strip().upper()
+                advance_method = (
+                    preferred
+                    if preferred in {"EFECTIVO", "YAPE", "PLIN", "TARJETA"}
+                    else method_code
+                )
+                pending_advance.cash_shift_id = shift.id
+                pending_advance.method_code = advance_method
+                await self._session.flush()
 
         request.result_order_id = order_id
         request.completed_at = func.clock_timestamp()

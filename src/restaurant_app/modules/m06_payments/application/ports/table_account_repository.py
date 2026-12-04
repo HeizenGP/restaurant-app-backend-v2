@@ -8,6 +8,11 @@ from restaurant_app.modules.m06_payments.domain.entities import (
     TableAccountChargeState,
     TableAccountSummary,
 )
+from restaurant_app.modules.m06_payments.domain.table_overview import StaffTableOverview
+
+
+class TableOverviewReader(Protocol):
+    async def list_table_overviews(self) -> list[StaffTableOverview]: ...
 
 
 class TableAccountRepository(Protocol):

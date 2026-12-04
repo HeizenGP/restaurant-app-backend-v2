@@ -26,6 +26,7 @@ class SqlAlchemyAdvanceRepository:
             amount=model.amount,
             recorded_by_user_id=model.recorded_by_user_id,
             recorded_at=model.recorded_at,
+            settled_to_cash=model.cash_shift_id is not None,
         )
 
     async def find_request(self, *, actor_id: UUID, key: str, fingerprint: str) -> UUID | None:
