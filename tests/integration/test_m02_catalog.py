@@ -147,6 +147,31 @@ async def test_catalog_crud_stock_audit_and_manual_availability(
         assert public_product["available_for_sale"] is False
         assert public_product["stock_qty"] == 12
 
+        history = client.get(
+            "/api/v1/catalog/stock/movements",
+            headers=headers,
+            params={"product_id": product_id, "kind": "MANUAL", "limit": 1},
+        )
+        assert history.status_code == 200, history.text
+        latest = history.json()[0]
+        assert latest["actor_user_id"] == str(admin_id)
+        assert latest["actor_name"] == "ADMIN"
+        assert (latest["quantity_before"], latest["quantity_after"]) == (8, 12)
+
+        earlier = client.get(
+            "/api/v1/catalog/stock/movements",
+            headers=headers,
+            params={
+                "product_id": product_id,
+                "kind": "MANUAL",
+                "recorded_before": latest["recorded_at"],
+            },
+        )
+        assert earlier.status_code == 200, earlier.text
+        assert [(row["quantity_before"], row["quantity_after"]) for row in earlier.json()] == [
+            (0, 8)
+        ]
+
     movements = await database.fetch(
         """
         SELECT kind, quantity_delta, quantity_after, actor_user_id, order_item_id, recorded_at
@@ -155,7 +180,10 @@ async def test_catalog_crud_stock_audit_and_manual_availability(
         UUID(product_id),
     )
     assert len(movements) == 2
-    assert sorted((row["quantity_delta"], row["quantity_after"]) for row in movements) == [(4, 12), (8, 8)]
+    assert sorted((row["quantity_delta"], row["quantity_after"]) for row in movements) == [
+        (4, 12),
+        (8, 8),
+    ]
     assert all(
         row["kind"] == "MANUAL"
         and row["actor_user_id"] == admin_id
