@@ -1,11 +1,13 @@
 """Record an approved service, pickup, or commercial delivery exactly once."""
 
 import hashlib
+from decimal import Decimal
 from uuid import UUID
 
 from restaurant_app.modules.m01_access.public import AuthorizeRoles, Principal, RoleCode
 from restaurant_app.modules.m04_orders.public import FulfillmentOrderReader
 from restaurant_app.modules.m05_kitchen.public import KitchenProgressReader
+from restaurant_app.modules.m06_payments.public import PaymentBalanceReader
 from restaurant_app.modules.m07_fulfillment.application.ports.fulfillment_repository import (
     FulfillmentRepository,
 )
@@ -29,12 +31,14 @@ class RecordFulfillment:
         kind: FulfillmentKind,
         modality: str,
         role: RoleCode | tuple[RoleCode, ...],
+        payments: PaymentBalanceReader | None = None,
     ) -> None:
         self._orders = orders
         self._kitchen = kitchen
         self._fulfillments = fulfillments
         self._kind = kind
         self._modality = modality
+        self._payments = payments
         roles = role if isinstance(role, tuple) else (role,)
         self._authorize = AuthorizeRoles(*roles)
 
@@ -71,6 +75,13 @@ class RecordFulfillment:
         progress = await self._kitchen.get_progress(order_id)
         if progress is None or progress.status != "READY":
             raise FulfillmentConflictError("Kitchen ticket must be READY before fulfillment")
+        if self._kind is FulfillmentKind.DELIVERED and self._payments is not None:
+            balance = await self._payments.get_balance(order_id, total_amount=order.total_amount)
+            if balance != Decimal("0.00"):
+                raise FulfillmentConflictError(
+                    "Cobra el saldo completo antes de entregar el delivery. "
+                    f"Pendiente: S/ {balance:.2f}."
+                )
         return await self._fulfillments.record(
             actor_id=actor.user_id,
             order_id=order_id,

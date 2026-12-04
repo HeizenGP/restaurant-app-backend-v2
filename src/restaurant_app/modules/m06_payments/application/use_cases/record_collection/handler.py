@@ -77,24 +77,18 @@ class RecordCollection:
         remaining = order.total_amount - already_paid
         if remaining <= 0:
             raise PaymentConflictError("Order is already fully paid")
-        if order.modality == "LOCAL":
+        if order.modality in {"LOCAL", "DELIVERY"}:
             kitchen_progress = (
-                await self._kitchen.get_progress(order_id)
-                if self._kitchen is not None
-                else None
+                await self._kitchen.get_progress(order_id) if self._kitchen is not None else None
             )
             is_ready = kitchen_progress is not None and kitchen_progress.status == "READY"
-            is_served = await self._handovers.has_handover(order_id, kind="SERVED")
-            if not (is_ready or is_served):
-                raise PaymentConflictError(
-                    "El pedido debe estar LISTO en cocina antes de cobrar"
-                )
-        if order.modality in {"PICKUP", "DELIVERY"}:
-            handover_kind = "PICKED_UP" if order.modality == "PICKUP" else "DELIVERED"
-            if not await self._handovers.has_handover(order_id, kind=handover_kind):
-                raise PaymentConflictError(
-                    "Pickup or delivery must be recorded before final payment"
-                )
+            handover = "SERVED" if order.modality == "LOCAL" else "DELIVERED"
+            if not is_ready and not await self._handovers.has_handover(order_id, kind=handover):
+                raise PaymentConflictError("El pedido debe estar LISTO en cocina antes de cobrar")
+        if order.modality == "PICKUP" and not await self._handovers.has_handover(
+            order_id, kind="PICKED_UP"
+        ):
+            raise PaymentConflictError("Registra el recojo antes de cobrar el pedido")
         if cents > remaining:
             raise PaymentConflictError(f"Amount {cents} exceeds remaining balance {remaining}")
 

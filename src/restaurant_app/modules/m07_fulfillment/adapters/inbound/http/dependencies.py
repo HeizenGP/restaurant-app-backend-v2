@@ -54,6 +54,7 @@ def record_fulfillment_handler(
         kind=kind,
         modality=modality,
         role=role,
+        payments=SqlAlchemyPaymentBalanceReader(session),
     )
 
 

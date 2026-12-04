@@ -189,13 +189,10 @@ async def test_replay_does_not_record_again_and_payment_state_is_derived() -> No
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("modality", "kind"), [("PICKUP", "PICKED_UP"), ("DELIVERY", "DELIVERED")])
-async def test_remote_collection_requires_handover_and_allows_mixed_partial_payments(
-    modality: str, kind: str
-) -> None:
+async def test_pickup_collection_requires_handover_and_allows_mixed_partial_payments() -> None:
     owner = principal(RoleCode.CUSTOMER)
     cashier = principal(RoleCode.CASHIER)
-    record = replace(order(owner), modality=modality)
+    record = replace(order(owner), modality="PICKUP")
     orders, payments, handovers = ports(record, Decimal("5.01"))
     handler = RecordCollection(orders, payments, handovers)
     with pytest.raises(PaymentConflictError):
@@ -206,7 +203,7 @@ async def test_remote_collection_requires_handover_and_allows_mixed_partial_paym
             method_code="EFECTIVO",
             request_key="before-handover",
         )
-    handovers.has_handover.assert_awaited_with(record.id, kind=kind)
+    handovers.has_handover.assert_awaited_with(record.id, kind="PICKED_UP")
     handovers.has_handover.return_value = True
     # Partial leg (e.g. mixed payment) is allowed up to remaining balance
     await handler(
@@ -232,6 +229,35 @@ async def test_remote_collection_requires_handover_and_allows_mixed_partial_paym
         amount=Decimal("5.00"),
         method_code="EFECTIVO",
         request_key="final",
+    )
+    assert payments.record_collection.await_args.kwargs["amount"] == Decimal("5.00")
+
+
+@pytest.mark.asyncio
+async def test_delivery_collection_is_allowed_before_delivery_once_kitchen_ready() -> None:
+    owner = principal(RoleCode.CUSTOMER)
+    cashier = principal(RoleCode.CASHIER)
+    record = replace(order(owner), modality="DELIVERY")
+    orders, payments, handovers = ports(record, Decimal("5.01"))
+    kitchen = SimpleNamespace(
+        get_progress=AsyncMock(return_value=SimpleNamespace(status="PREPARING"))
+    )
+    handler = RecordCollection(orders, payments, handovers, kitchen=kitchen)
+    with pytest.raises(PaymentConflictError):
+        await handler(
+            actor=cashier,
+            order_id=record.id,
+            amount=Decimal("5.00"),
+            method_code="EFECTIVO",
+            request_key="before-ready",
+        )
+    kitchen.get_progress.return_value = SimpleNamespace(status="READY")
+    await handler(
+        actor=cashier,
+        order_id=record.id,
+        amount=Decimal("5.00"),
+        method_code="EFECTIVO",
+        request_key="ready-before-delivery",
     )
     assert payments.record_collection.await_args.kwargs["amount"] == Decimal("5.00")
 
