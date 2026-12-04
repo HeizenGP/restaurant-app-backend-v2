@@ -140,6 +140,8 @@ class OrderModel(Base):
         nullable=True,
     )
     closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    delivery_driver_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    dispatched_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
 Index(

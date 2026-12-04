@@ -40,6 +40,8 @@ class GetTracking:
             stage = order.status
         elif fulfillment is not None:
             stage = fulfillment.kind.value
+        elif order.modality == "DELIVERY" and order.dispatched_at is not None:
+            stage = "IN_DELIVERY"
         elif progress is not None:
             stage = progress.status
         else:
@@ -60,4 +62,6 @@ class GetTracking:
             kitchen_ready_at=None if progress is None else progress.ready_at,
             fulfilled_at=None if fulfillment is None else fulfillment.recorded_at,
             closed_at=order.closed_at,
+            delivery_driver_name=order.delivery_driver_name,
+            dispatched_at=order.dispatched_at,
         )

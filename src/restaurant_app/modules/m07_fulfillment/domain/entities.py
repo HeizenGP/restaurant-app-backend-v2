@@ -39,3 +39,5 @@ class OrderTracking:
     kitchen_ready_at: datetime | None
     fulfilled_at: datetime | None
     closed_at: datetime | None
+    delivery_driver_name: str | None = None
+    dispatched_at: datetime | None = None

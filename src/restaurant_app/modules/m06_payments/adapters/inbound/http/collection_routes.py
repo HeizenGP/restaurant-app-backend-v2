@@ -441,3 +441,98 @@ async def recover_table_checkout(
         key=request_key,
     )
     return TableAccountSummaryResponse.from_domain(result) if result is not None else None
+
+
+class TransferTableRequest(BaseModel):
+    target_table_id: UUID
+
+
+@table_accounts_router.post("/{table_id}/transfer", response_model=TableAccountSummaryResponse)
+async def transfer_table_account(
+    table_id: UUID,
+    body: TransferTableRequest,
+    actor: Cashier,
+    session: DatabaseSession,
+) -> TableAccountSummaryResponse:
+    """Move an open table account and all its active orders to an available destination table."""
+    if table_id == body.target_table_id:
+        raise InvalidPaymentRequestError("Selecciona una mesa destino diferente.")
+
+    ordered_ids = sorted([table_id, body.target_table_id])
+    locked_tables = {
+        table.id: table
+        for table in (
+            await session.scalars(
+                select(RestaurantTableModel)
+                .where(RestaurantTableModel.id.in_(ordered_ids))
+                .with_for_update()
+            )
+        ).all()
+    }
+    source = locked_tables.get(table_id)
+    target = locked_tables.get(body.target_table_id)
+    if source is None or target is None:
+        raise HTTPException(status_code=404, detail="Mesa de origen o destino no encontrada.")
+
+    source_account = (
+        await session.scalars(
+            select(TableAccountModel)
+            .where(
+                TableAccountModel.table_id == table_id,
+                TableAccountModel.status == "OPEN",
+            )
+            .with_for_update()
+        )
+    ).one_or_none()
+    if source_account is None:
+        raise HTTPException(
+            status_code=409,
+            detail="La mesa de origen no tiene una cuenta abierta para transferir.",
+        )
+
+    target_open = (
+        await session.scalars(
+            select(TableAccountModel).where(
+                TableAccountModel.table_id == body.target_table_id,
+                TableAccountModel.status == "OPEN",
+            )
+        )
+    ).one_or_none()
+    if target.is_occupied or target_open is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"La mesa destino {target.code} ya se encuentra ocupada.",
+        )
+
+    now = datetime.now(ZoneInfo("UTC"))
+    source_account.table_id = target.id
+    orders = (
+        await session.scalars(
+            select(OrderModel).where(OrderModel.table_account_id == source_account.id)
+        )
+    ).all()
+    for order in orders:
+        order.table_id = target.id
+        order.version += 1
+
+    target.is_occupied = True
+    target.occupancy_started_at = source.occupancy_started_at or now
+    target.updated_at = now
+    target.updated_by_user_id = actor.user_id
+
+    source.is_occupied = False
+    source.occupancy_started_at = None
+    source.updated_at = now
+    source.updated_by_user_id = actor.user_id
+
+    await session.flush()
+    for order in orders:
+        await realtime_hub.notify_order_event(
+            "order.updated",
+            order_id=order.id,
+            customer_user_id=order.customer_user_id,
+            guest_session_id=order.guest_session_id,
+            extra={"table_id": str(target.id), "table_code": target.code},
+        )
+    summary = await get_table_account_handler(session)(actor=actor, table_id=target.id)
+    return TableAccountSummaryResponse.from_domain(summary)

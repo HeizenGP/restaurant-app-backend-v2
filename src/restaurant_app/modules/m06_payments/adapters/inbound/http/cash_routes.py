@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -15,10 +15,14 @@ from restaurant_app.modules.m06_payments.adapters.inbound.http.dependencies impo
 from restaurant_app.modules.m06_payments.adapters.outbound.cash_shifts import get_open_shift
 from restaurant_app.modules.m06_payments.adapters.outbound.models import (
     CashShiftModel,
+    CashShiftMovementModel,
     PaymentModel,
 )
 from restaurant_app.modules.m06_payments.adapters.outbound.valid_payments import active_payment
-from restaurant_app.modules.m06_payments.domain.errors import PaymentConflictError
+from restaurant_app.modules.m06_payments.domain.errors import (
+    InvalidPaymentRequestError,
+    PaymentConflictError,
+)
 
 router = APIRouter(prefix="/cash-shifts", tags=["M06 register"])
 Money = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
@@ -37,6 +41,22 @@ class CloseShiftRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
 
+class CashShiftMovementRequest(BaseModel):
+    kind: Literal["IN", "OUT"]
+    amount: Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]
+    reason: str = Field(min_length=1, max_length=240)
+
+
+class CashShiftMovementResponse(BaseModel):
+    id: UUID
+    cash_shift_id: UUID
+    kind: Literal["IN", "OUT"]
+    amount: Decimal
+    reason: str
+    recorded_by: str
+    recorded_at: datetime
+
+
 class CashShiftResponse(BaseModel):
     id: UUID
     opened_at: datetime
@@ -49,6 +69,8 @@ class CashShiftResponse(BaseModel):
     counted_by_method: dict[str, Decimal] = Field(default_factory=dict)
     differences_by_method: dict[str, Decimal] = Field(default_factory=dict)
     total_difference: Decimal | None = None
+    cash_in: Decimal = Decimal(0)
+    cash_out: Decimal = Decimal(0)
     closing_notes: str | None
     totals: dict[str, Decimal]
     expected_cash: Decimal
@@ -79,10 +101,26 @@ async def _summaries(
         if shift_id is not None and method is not None:
             totals.setdefault(shift_id, {})[method] = amount
 
+    movement_totals: dict[UUID, dict[str, Decimal]] = {}
+    movement_rows = await session.execute(
+        select(
+            CashShiftMovementModel.cash_shift_id,
+            CashShiftMovementModel.kind,
+            func.sum(CashShiftMovementModel.amount),
+        )
+        .where(CashShiftMovementModel.cash_shift_id.in_([shift.id for shift in shifts]))
+        .group_by(CashShiftMovementModel.cash_shift_id, CashShiftMovementModel.kind)
+    )
+    for shift_id, kind, amount in movement_rows:
+        movement_totals.setdefault(shift_id, {})[kind] = amount
+
     result = []
     for shift in shifts:
         methods = totals.get(shift.id, {})
-        expected = shift.initial_amount + methods.get("EFECTIVO", Decimal(0))
+        shift_moves = movement_totals.get(shift.id, {})
+        cash_in = shift_moves.get("IN", Decimal(0))
+        cash_out = shift_moves.get("OUT", Decimal(0))
+        expected = shift.initial_amount + methods.get("EFECTIVO", Decimal(0)) + cash_in - cash_out
         cash_diff = shift.counted_cash - expected if shift.counted_cash is not None else None
         counted_by_method: dict[str, Decimal] = {}
         differences_by_method: dict[str, Decimal] = {}
@@ -116,6 +154,8 @@ async def _summaries(
                 counted_by_method=counted_by_method,
                 differences_by_method=differences_by_method,
                 total_difference=total_diff,
+                cash_in=cash_in,
+                cash_out=cash_out,
                 closing_notes=shift.closing_notes,
                 totals=methods,
                 expected_cash=expected,
@@ -183,3 +223,65 @@ async def close_shift(
     shift.closing_notes = body.notes
     await session.flush()
     return (await _summaries(session, [shift]))[0]
+
+
+@router.get("/{shift_id}/movements", response_model=list[CashShiftMovementResponse])
+async def list_shift_movements(
+    shift_id: UUID, actor: Cashier, session: DatabaseSession
+) -> list[CashShiftMovementResponse]:
+    rows = (
+        await session.execute(
+            select(CashShiftMovementModel, UserModel.display_name)
+            .join(UserModel, UserModel.id == CashShiftMovementModel.recorded_by_id)
+            .where(CashShiftMovementModel.cash_shift_id == shift_id)
+            .order_by(CashShiftMovementModel.recorded_at.desc())
+        )
+    ).all()
+    return [
+        CashShiftMovementResponse(
+            id=move.id,
+            cash_shift_id=move.cash_shift_id,
+            kind=move.kind,  # type: ignore[arg-type]
+            amount=move.amount,
+            reason=move.reason,
+            recorded_by=display_name,
+            recorded_at=move.recorded_at,
+        )
+        for move, display_name in rows
+    ]
+
+
+@router.post("/current/movements", status_code=201, response_model=CashShiftMovementResponse)
+async def create_shift_movement(
+    body: CashShiftMovementRequest, actor: Cashier, session: DatabaseSession
+) -> CashShiftMovementResponse:
+    reason = body.reason.strip()
+    if not reason:
+        raise InvalidPaymentRequestError("Ingresa un motivo para el movimiento de caja")
+    shift = await get_open_shift(session, lock=True)
+    if shift is None:
+        raise PaymentConflictError("Debes abrir un turno de caja antes de registrar movimientos")
+    assert actor.user_id is not None
+    movement = CashShiftMovementModel(
+        cash_shift_id=shift.id,
+        kind=body.kind,
+        amount=body.amount,
+        reason=reason,
+        recorded_by_id=actor.user_id,
+        recorded_at=datetime.now(UTC),
+    )
+    session.add(movement)
+    await session.flush()
+    await session.refresh(movement)
+    user_name = (
+        await session.scalar(select(UserModel.display_name).where(UserModel.id == actor.user_id))
+    ) or "Personal"
+    return CashShiftMovementResponse(
+        id=movement.id,
+        cash_shift_id=movement.cash_shift_id,
+        kind=movement.kind,  # type: ignore[arg-type]
+        amount=movement.amount,
+        reason=movement.reason,
+        recorded_by=user_name,
+        recorded_at=movement.recorded_at,
+    )

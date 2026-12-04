@@ -211,6 +211,8 @@ class OrderForFulfillment:
     created_at: datetime
     closed_by_user_id: UUID | None
     closed_at: datetime | None
+    delivery_driver_name: str | None = None
+    dispatched_at: datetime | None = None
 
 
 class FulfillmentOrderReader(Protocol):
@@ -242,6 +244,8 @@ class SqlAlchemyFulfillmentOrderReader:
             created_at=order.created_at,
             closed_by_user_id=order.closed_by_user_id,
             closed_at=order.closed_at,
+            delivery_driver_name=order.delivery_driver_name,
+            dispatched_at=order.dispatched_at,
         )
 
     async def get_order(self, order_id: UUID, *, lock: bool = False) -> OrderForFulfillment | None:
