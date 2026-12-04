@@ -122,6 +122,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=app_settings.app_version,
         debug=app_settings.debug,
         lifespan=lifespan,
+        telemetry={
+            "tracing": False,
+            "metrics": False,
+            "logs": False,
+            "operation_spans": False,
+            "auto_configure": False,
+        },
     )
     application.state.settings = app_settings
     application.state.database = create_database_resources(app_settings)
