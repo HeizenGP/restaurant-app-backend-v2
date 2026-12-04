@@ -1,13 +1,14 @@
 """Cashier collection endpoints — RF-M06-01, 05, 06."""
 
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import or_, select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import Select, case, func, or_, select
 
 from restaurant_app.core.dependencies import DatabaseSession
 from restaurant_app.modules.m01_access.adapters.outbound.models import UserModel
@@ -69,25 +70,28 @@ class PaymentRecordResponse(BaseModel):
     can_void: bool = False
 
 
-@payments_router.get("", response_model=list[PaymentRecordResponse])
-async def list_all_payments(
-    actor: Cashier,
-    session: DatabaseSession,
-    limit: Annotated[int, Query(ge=1, le=200)] = 100,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    since: date | None = None,
-    until: date | None = None,
-    method: Literal["EFECTIVO", "YAPE", "PLIN", "TARJETA"] | None = None,
-    kind: Literal["ADVANCE", "COLLECTION"] | None = None,
-    resource_id: UUID | None = None,
-    is_void: bool | None = None,
-    cash_shift_id: UUID | None = None,
-    current_shift: bool = False,
-    table_code: Annotated[str | None, Query(max_length=128)] = None,
-    reference_code: Annotated[str | None, Query(max_length=128)] = None,
-) -> list[PaymentRecordResponse]:
-    """Page and filter immutable collection records, including historical advances."""
-    if (since and until and until < since) or until == date.max:
+class PaymentHistoryQuery(BaseModel):
+    limit: int = Field(default=100, ge=1, le=200)
+    offset: int = Field(default=0, ge=0)
+    since: date | None = None
+    until: date | None = None
+    method: Literal["EFECTIVO", "YAPE", "PLIN", "TARJETA"] | None = None
+    kind: Literal["ADVANCE", "COLLECTION"] | None = None
+    resource_id: UUID | None = None
+    is_void: bool | None = None
+    cash_shift_id: UUID | None = None
+    current_shift: bool = False
+    table_code: str | None = Field(default=None, max_length=128)
+    reference_code: str | None = Field(default=None, max_length=128)
+
+
+class PaymentMethodTotal(BaseModel):
+    method_code: str | None
+    amount: Decimal
+
+
+def _payment_history(query: PaymentHistoryQuery) -> Select:
+    if (query.since and query.until and query.until < query.since) or query.until == date.max:
         raise HTTPException(422, "El periodo indicado es inválido")
     lima = ZoneInfo("America/Lima")
     statement = (
@@ -100,6 +104,7 @@ async def list_all_payments(
             OrderModel.status,
             TableAccountModel.status,
         )
+        .select_from(PaymentModel)
         .join(UserModel, UserModel.id == PaymentModel.recorded_by_user_id)
         .outerjoin(OrderModel, OrderModel.id == PaymentModel.order_id)
         .outerjoin(TableAccountModel, TableAccountModel.id == PaymentModel.table_account_id)
@@ -112,49 +117,80 @@ async def list_all_payments(
         )
         .outerjoin(CashShiftModel, CashShiftModel.id == PaymentModel.cash_shift_id)
         .outerjoin(PaymentVoidModel, PaymentVoidModel.payment_id == PaymentModel.id)
-        .order_by(PaymentModel.recorded_at.desc(), PaymentModel.id.desc())
-        .limit(limit)
-        .offset(offset)
     )
-    if since:
+    if query.since:
         statement = statement.where(
-            PaymentModel.recorded_at >= datetime.combine(since, time.min, lima)
+            PaymentModel.recorded_at >= datetime.combine(query.since, time.min, lima)
         )
-    if until:
+    if query.until:
         statement = statement.where(
-            PaymentModel.recorded_at < datetime.combine(until + timedelta(days=1), time.min, lima)
+            PaymentModel.recorded_at
+            < datetime.combine(query.until + timedelta(days=1), time.min, lima)
         )
-    if method:
-        statement = statement.where(PaymentModel.method_code == method)
-    if kind:
-        statement = statement.where(PaymentModel.kind == kind)
-    if is_void is not None:
+    if query.method:
+        statement = statement.where(PaymentModel.method_code == query.method)
+    if query.kind:
+        statement = statement.where(PaymentModel.kind == query.kind)
+    if query.is_void is not None:
         statement = statement.where(
             PaymentVoidModel.payment_id.is_not(None)
-            if is_void
+            if query.is_void
             else PaymentVoidModel.payment_id.is_(None)
         )
-    if cash_shift_id:
-        statement = statement.where(PaymentModel.cash_shift_id == cash_shift_id)
-    if current_shift:
+    if query.cash_shift_id:
+        statement = statement.where(PaymentModel.cash_shift_id == query.cash_shift_id)
+    if query.current_shift:
         open_shift_id = (
             select(CashShiftModel.id).where(CashShiftModel.closed_at.is_(None)).scalar_subquery()
         )
         statement = statement.where(PaymentModel.cash_shift_id == open_shift_id)
-    if table_code and (code := table_code.strip()):
+    if query.table_code and (code := query.table_code.strip()):
         statement = statement.where(RestaurantTableModel.code.icontains(code, autoescape=True))
-    if reference_code and (reference := reference_code.strip()):
+    if query.reference_code and (reference := query.reference_code.strip()):
         statement = statement.where(
             PaymentModel.reference_code.icontains(reference, autoescape=True)
         )
-    if resource_id:
+    if query.resource_id:
         statement = statement.where(
             or_(
-                PaymentModel.id == resource_id,
-                PaymentModel.order_id == resource_id,
-                PaymentModel.table_account_id == resource_id,
+                PaymentModel.id == query.resource_id,
+                PaymentModel.order_id == query.resource_id,
+                PaymentModel.table_account_id == query.resource_id,
             )
         )
+    return statement
+
+
+@payments_router.get("/totals", response_model=list[PaymentMethodTotal])
+async def payment_history_totals(
+    actor: Cashier,
+    session: DatabaseSession,
+    query: Annotated[PaymentHistoryQuery, Query()],
+) -> list[PaymentMethodTotal]:
+    net_amount = case((PaymentVoidModel.payment_id.is_(None), PaymentModel.amount), else_=0)
+    statement = (
+        _payment_history(query)
+        .with_only_columns(PaymentModel.method_code, func.sum(net_amount))
+        .group_by(PaymentModel.method_code)
+    )
+    return [
+        PaymentMethodTotal(method_code=method, amount=amount)
+        for method, amount in (await session.execute(statement)).all()
+    ]
+
+
+@payments_router.get("", response_model=list[PaymentRecordResponse])
+async def list_all_payments(
+    actor: Cashier,
+    session: DatabaseSession,
+    query: Annotated[PaymentHistoryQuery, Query()],
+) -> list[PaymentRecordResponse]:
+    statement = (
+        _payment_history(query)
+        .order_by(PaymentModel.recorded_at.desc(), PaymentModel.id.desc())
+        .limit(query.limit)
+        .offset(query.offset)
+    )
     models = (await session.execute(statement)).all()
     return [
         PaymentRecordResponse(

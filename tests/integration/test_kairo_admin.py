@@ -5,7 +5,14 @@ from decimal import Decimal
 import asyncpg
 import pytest
 
-from tests.integration.test_m04_confirm_order import actor, api_client, bearer, product, table
+from tests.integration.test_m04_confirm_order import (
+    actor,
+    api_client,
+    bearer,
+    prepare_order,
+    product,
+    table,
+)
 
 pytest_plugins = ("tests.integration.test_initial_migration",)
 pytestmark = pytest.mark.integration
@@ -140,6 +147,27 @@ async def test_register_and_item_checkout_are_atomic_and_attributable(
             assert response.status_code == 200, response.text
             assert response.json() == []
 
+        totals = client.get(
+            f"{payments_path}/totals",
+            headers=cashier,
+            params={
+                "table_code": account_data["table_code"].lower(),
+                "current_shift": "true",
+                "limit": 1,
+                "offset": 20,
+            },
+        )
+        assert totals.status_code == 200, totals.text
+        assert {row["method_code"]: Decimal(row["amount"]) for row in totals.json()} == {
+            "EFECTIVO": Decimal(26),
+            "YAPE": Decimal(4),
+        }
+        void_totals = client.get(
+            f"{payments_path}/totals", headers=cashier, params={"is_void": "true"}
+        )
+        assert void_totals.status_code == 200, void_totals.text
+        assert all(Decimal(row["amount"]) == 0 for row in void_totals.json())
+
         close = client.post(
             f"{prefix}/cash-shifts/{shift_id}/close", headers=cashier, json={"counted_cash": 127}
         )
@@ -154,6 +182,47 @@ async def test_register_and_item_checkout_are_atomic_and_attributable(
         assert history.status_code == 200, history.text
         assert len(history.json()) == 1
         assert history.json()[0]["recorded_by_user_id"] == str(cashier_id)
+
+        reopened = client.post(
+            f"{prefix}/cash-shifts", headers=cashier, json={"initial_amount": 40}
+        )
+        assert reopened.status_code == 201, reopened.text
+        new_shift_id = reopened.json()["id"]
+        assert new_shift_id != shift_id
+        assert reopened.json()["totals"] == {}
+
+        new_order = client.post(
+            f"{prefix}/orders/waiter",
+            headers={**waiter, "Idempotency-Key": "order-in-new-shift"},
+            json={
+                "table_id": str(table_id),
+                "items": [{"product_id": str(item), "quantity": 1}],
+            },
+        )
+        assert new_order.status_code == 201, new_order.text
+        prepare_order(client, cook, new_order.json()["id"])
+        new_account = client.get(account_path, headers=cashier).json()
+        new_payment = client.post(
+            path,
+            headers={**cashier, "Idempotency-Key": "payment-in-new-shift"},
+            json={
+                "account_id": new_account["id"],
+                "payments": [{"amount": "10", "method_code": "EFECTIVO"}],
+            },
+        )
+        assert new_payment.status_code == 200, new_payment.text
+        active_shift = client.get(f"{prefix}/cash-shifts/current", headers=cashier).json()
+        assert active_shift["id"] == new_shift_id
+        assert Decimal(active_shift["totals"]["EFECTIVO"]) == Decimal(10)
+        assert Decimal(active_shift["expected_cash"]) == Decimal(50)
+        current_rows = client.get(
+            payments_path, headers=cashier, params={"cash_shift_id": new_shift_id}
+        ).json()
+        assert [row["id"] for row in current_rows] == [new_payment.json()["payments"][0]["id"]]
+        previous_rows = client.get(
+            payments_path, headers=cashier, params={"cash_shift_id": shift_id, "is_void": "false"}
+        ).json()
+        assert sum(Decimal(str(row["amount"])) for row in previous_rows) == Decimal(30)
 
 
 @pytest.mark.asyncio

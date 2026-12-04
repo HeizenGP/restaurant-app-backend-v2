@@ -11,12 +11,14 @@ import os
 import re
 from collections.abc import AsyncIterator
 from decimal import Decimal
+from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
 import pytest_asyncio
+from alembic.script import ScriptDirectory
 
 pytestmark = pytest.mark.integration
 
@@ -135,7 +137,9 @@ MUTABLE_TABLES = (
 )
 
 DISPOSABLE_DATABASE_NAME = re.compile(r"^[a-z0-9][a-z0-9_]*(?:_test|_stage07)$")
-ALEMBIC_HEAD = "20261204_0020"
+ALEMBIC_HEAD = ScriptDirectory(
+    str(Path(__file__).resolve().parents[2] / "alembic")
+).get_current_head()
 
 
 def _test_database_target() -> tuple[str, str]:
