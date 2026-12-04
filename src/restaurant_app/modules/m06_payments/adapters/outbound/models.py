@@ -127,6 +127,9 @@ class CashShiftModel(Base):
         ForeignKey("public.users.id", ondelete="RESTRICT")
     )
     counted_cash: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    counted_yape: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    counted_plin: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    counted_card: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     closing_notes: Mapped[str | None] = mapped_column(String(500))
 
 

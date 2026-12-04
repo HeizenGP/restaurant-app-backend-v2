@@ -31,6 +31,9 @@ class OpenShiftRequest(BaseModel):
 
 class CloseShiftRequest(BaseModel):
     counted_cash: Money
+    counted_yape: Money | None = None
+    counted_plin: Money | None = None
+    counted_card: Money | None = None
     notes: str | None = Field(default=None, max_length=500)
 
 
@@ -43,6 +46,9 @@ class CashShiftResponse(BaseModel):
     closed_at: datetime | None
     closed_by: str | None
     counted_cash: Decimal | None
+    counted_by_method: dict[str, Decimal] = Field(default_factory=dict)
+    differences_by_method: dict[str, Decimal] = Field(default_factory=dict)
+    total_difference: Decimal | None = None
     closing_notes: str | None
     totals: dict[str, Decimal]
     expected_cash: Decimal
@@ -77,6 +83,26 @@ async def _summaries(
     for shift in shifts:
         methods = totals.get(shift.id, {})
         expected = shift.initial_amount + methods.get("EFECTIVO", Decimal(0))
+        cash_diff = shift.counted_cash - expected if shift.counted_cash is not None else None
+        counted_by_method: dict[str, Decimal] = {}
+        differences_by_method: dict[str, Decimal] = {}
+        if shift.counted_cash is not None:
+            counted_by_method["EFECTIVO"] = shift.counted_cash
+            assert cash_diff is not None
+            differences_by_method["EFECTIVO"] = cash_diff
+        for method_code, counted_value in (
+            ("YAPE", shift.counted_yape),
+            ("PLIN", shift.counted_plin),
+            ("TARJETA", shift.counted_card),
+        ):
+            if counted_value is not None:
+                counted_by_method[method_code] = counted_value
+                differences_by_method[method_code] = counted_value - methods.get(
+                    method_code, Decimal(0)
+                )
+        total_diff = (
+            sum(differences_by_method.values(), Decimal(0)) if differences_by_method else None
+        )
         result.append(
             CashShiftResponse(
                 id=shift.id,
@@ -87,12 +113,13 @@ async def _summaries(
                 closed_at=shift.closed_at,
                 closed_by=names.get(shift.closed_by_id) if shift.closed_by_id else None,
                 counted_cash=shift.counted_cash,
+                counted_by_method=counted_by_method,
+                differences_by_method=differences_by_method,
+                total_difference=total_diff,
                 closing_notes=shift.closing_notes,
                 totals=methods,
                 expected_cash=expected,
-                difference=shift.counted_cash - expected
-                if shift.counted_cash is not None
-                else None,
+                difference=cash_diff,
             )
         )
     return result
@@ -150,6 +177,9 @@ async def close_shift(
     shift.closed_at = datetime.now(UTC)
     shift.closed_by_id = actor.user_id
     shift.counted_cash = body.counted_cash
+    shift.counted_yape = body.counted_yape
+    shift.counted_plin = body.counted_plin
+    shift.counted_card = body.counted_card
     shift.closing_notes = body.notes
     await session.flush()
     return (await _summaries(session, [shift]))[0]
